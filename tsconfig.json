@@ -8,7 +8,7 @@
     "alchemy.run.ts",
     "stacks/**/*.ts"
   ],
-  "exclude": ["node_modules", "dist", ".sst", ".output"],
+  "exclude": ["node_modules", "dist", ".output"],
   "compilerOptions": {
     "target": "ES2022",
     "jsx": "react-jsx",

@@ -15,15 +15,6 @@
     "**/src/lib/pdf/fonts/*.ts",
     "**/.output",
     "**/.tanstack",
-    "**/.nitro",
-    "**/.sst"
-  ],
-  "overrides": [
-    {
-      "files": ["sst.config.ts", "infra/**/*.ts"],
-      "rules": {
-        "triple-slash-reference": "off"
-      }
-    }
+    "**/.nitro"
   ]
 }

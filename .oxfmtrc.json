@@ -19,7 +19,6 @@
     "**/.output",
     "**/.tanstack",
     "**/.nitro",
-    "**/.sst",
     "**/bun.lockb"
   ]
 }

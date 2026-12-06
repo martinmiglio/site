@@ -435,9 +435,6 @@ count.txt
 .tanstack
 .output
 
-# sst
-.sst
-
 .alchemy
 
 # build-time generated resume PDF (vite plugin writes here)
