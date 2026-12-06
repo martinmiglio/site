@@ -2,25 +2,27 @@
 
 My personal site. Live at [martinmiglio.dev](https://martinmiglio.dev).
 
-TanStack Start on AWS via SST.
+TanStack Start on Cloudflare Workers via Alchemy.
 
 ## Deployments
 
-All deploys run in GitHub Actions via OIDC.
+All deploys run in GitHub Actions with a scoped Cloudflare API token.
 
-| Stage        | Trigger           | Domain                     |
-| ------------ | ----------------- | -------------------------- |
-| `production` | push to `master`  | `martinmiglio.dev`         |
-| `develop`    | push to `develop` | `develop.martinmiglio.dev` |
-| `pr-<N>`     | open/sync PR      | `pr-<N>.martinmiglio.dev`  |
+| Stage        | Trigger          | Domain                                 |
+| ------------ | ---------------- | -------------------------------------- |
+| `production` | push to `master` | `martinmiglio.dev`                     |
+| `pr-<N>`     | open/sync PR     | `pr-<N>.preview-site.martinmiglio.dev` |
 
-Workflows live in `.github/workflows/`. PR stages are torn down automatically on close.
+Workflows live in `.github/workflows/`. Preview stages are torn down when the PR closes.
+`www.martinmiglio.dev` 301s to the apex.
 
 ## Local dev
 
 ```bash
 bun install
-bun run dev:mono
+bun run dev
 ```
 
-For agent/contributor context see [`AGENTS.md`](./AGENTS.md). For deploy internals and the one-time OIDC bootstrap see [`infra/AGENTS.md`](./infra/AGENTS.md).
+Infra is [`alchemy.run.ts`](./alchemy.run.ts); the CI token is provisioned by
+[`stacks/github.ts`](./stacks/github.ts). For agent/contributor context see
+[`AGENTS.md`](./AGENTS.md).

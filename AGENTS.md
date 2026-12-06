@@ -4,16 +4,16 @@ Context for AI coding agents (and humans). Keep this short — code is the sourc
 
 ## What this is
 
-Personal site for Martin Miglio. Single app, not a monorepo. TanStack Start rendered on AWS Lambda via SST.
+Personal site for Martin Miglio. Single app, not a monorepo. TanStack Start on Cloudflare Workers via Alchemy.
 
 ## Sources of truth (don't restate here — read these)
 
 - Scripts, deps, Node/bun versions → `package.json`
 - Lint/format config → `.oxlintrc.json`, `.oxfmtrc.json`
 - Git hooks → `lefthook.yml`
-- App infra (stages, domains, runtime) → `sst.config.ts`
+- App infra (stages, domains, runtime) → `alchemy.run.ts`
+- CI deploy credentials → `stacks/github.ts`
 - Deploy/CI behavior → `.github/workflows/`
-- Deploy internals + OIDC bootstrap → [`infra/AGENTS.md`](./infra/AGENTS.md)
 
 ## Opinions
 
@@ -24,9 +24,10 @@ Personal site for Martin Miglio. Single app, not a monorepo. TanStack Start rend
 
 ## Dev & deploys
 
-- Local dev is `bun run dev` (portless + vite). No SST or AWS needed.
-- `bun run dev:sst` is the escape hatch for SST-integration debugging. Pass an explicit `--stage <name>` — the default collides with `production` / `develop` / `pr-<N>` / other devs.
-- Deploys are CI-driven: master → `production`, develop → `develop`, PRs → `pr-<N>` (auto-destroyed on close).
+- Local dev is `bun run dev` (portless + vite). `bun run dev:cf` runs under Alchemy with the Worker runtime.
+- Deploys are CI-driven: `master` → `production`, PRs → `pr-<N>` previews (auto-destroyed on close).
+- Custom hostnames are opt-in via `WEBSITE_DOMAIN`, `WEBSITE_REDIRECTS`, and `PREVIEW_DOMAIN_SUFFIX` — unset variables keep a stage on `workers.dev`.
+- `bunx alchemy deploy --stage <stage>` is the manual escape hatch; production is CI-owned.
 
 ## Editing this doc
 

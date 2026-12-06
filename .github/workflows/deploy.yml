@@ -2,32 +2,31 @@ name: Deploy
 
 on:
   push:
-    branches: [master, develop]
+    branches: [master]
   workflow_dispatch:
-    inputs:
-      stage:
-        description: Alchemy stage to deploy
-        required: true
-        default: production
-        type: choice
-        options:
-          - production
-          - develop
 
 permissions:
   contents: read
   deployments: write
 
 concurrency:
-  group: deploy-${{ github.ref_name }}
+  group: deploy-production
   cancel-in-progress: false
 
 jobs:
   deploy:
+    # workflow_dispatch can select a ref; never deploy a non-master ref to
+    # production.
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04-arm
     env:
+      STAGE: production
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      # Custom hostnames are opt-in: empty variables keep the deploy on
+      # workers.dev until the zone is active.
+      WEBSITE_DOMAIN: ${{ vars.WEBSITE_DOMAIN }}
+      WEBSITE_REDIRECTS: ${{ vars.WEBSITE_REDIRECTS }}
     steps:
       - uses: actions/checkout@v6
 
@@ -52,45 +51,14 @@ jobs:
 
       - run: bun install --frozen-lockfile
 
-      - name: Resolve stage and hostname
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            STAGE="${{ inputs.stage }}"
-          elif [ "${{ github.ref_name }}" = "master" ]; then
-            STAGE="production"
-          else
-            STAGE="${{ github.ref_name }}"
-          fi
-          echo "STAGE=$STAGE" >> "$GITHUB_ENV"
-
-          # Custom hostnames are opt-in: a deploy without them only gets a
-          # workers.dev URL, so this can run before the zone is active.
-          if [ "$STAGE" = "production" ] && [ -n "${{ vars.WEBSITE_DOMAIN }}" ]; then
-            echo "WEBSITE_DOMAIN=${{ vars.WEBSITE_DOMAIN }}" >> "$GITHUB_ENV"
-            echo "WEBSITE_REDIRECTS=${{ vars.WEBSITE_REDIRECTS }}" >> "$GITHUB_ENV"
-          elif [ "$STAGE" != "production" ] && [ -n "${{ vars.PREVIEW_DOMAIN_SUFFIX }}" ]; then
-            echo "WEBSITE_DOMAIN=$STAGE.${{ vars.PREVIEW_DOMAIN_SUFFIX }}" >> "$GITHUB_ENV"
-          fi
-
-      - name: Resolve deployment target
-        id: record
-        run: |
-          if [ "$STAGE" = "production" ]; then
-            echo "environment=production" >> "$GITHUB_OUTPUT"
-            echo "production=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "environment=staging" >> "$GITHUB_OUTPUT"
-            echo "production=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Start deployment record
         uses: martinmiglio/touchdown@a9758f12d367ec09f7b65ab6234dec47e1e1115b
         with:
           mode: start
-          group: ${{ env.STAGE }}
-          targets: '[{"environment":"${{ steps.record.outputs.environment }}"}]'
+          group: production
+          targets: '[{"environment":"production"}]'
           transient: false
-          production: ${{ steps.record.outputs.production }}
+          production: true
 
       - name: Deploy
         id: deploy
@@ -110,7 +78,7 @@ jobs:
         uses: martinmiglio/touchdown@a9758f12d367ec09f7b65ab6234dec47e1e1115b
         with:
           mode: finish
-          group: ${{ env.STAGE }}
-          targets: '[{"environment":"${{ steps.record.outputs.environment }}","url":"${{ steps.url.outputs.url }}"}]'
+          group: production
+          targets: '[{"environment":"production","url":"${{ steps.url.outputs.url }}"}]'
           status: ${{ steps.deploy.outcome == 'success' && steps.url.outcome == 'success' && 'success' || 'failure' }}
           retire-production: true
