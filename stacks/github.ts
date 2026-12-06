@@ -14,8 +14,10 @@ import * as Redacted from 'effect/Redacted'
  *   GITHUB_TOKEN=$(gh auth token) bunx alchemy deploy \
  *     --config stacks/github.ts --stage production --profile martin
  *
- * Re-run it to rotate the token or change its permissions. Do not deploy it
- * with the CI token itself — it needs Account API Token Provisioning.
+ * Re-run it to update the token's policies (an in-place update preserves the
+ * value). Do NOT destroy this stack — that deletes the token and both Actions
+ * secrets, breaking CI. Do not deploy it with the CI token itself; it needs
+ * Account API Token Provisioning.
  */
 const OWNER = 'martinmiglio'
 const REPOSITORY = 'site'
@@ -47,8 +49,15 @@ export default Alchemy.Stack(
         },
         {
           effect: 'allow',
-          // Custom domains for production and preview stages.
-          permissionGroups: ['Workers Routes Write', 'DNS Write', 'Zone Read'],
+          // Custom domains for production and preview stages, plus the
+          // `www` → apex redirect (a Rulesets phase entrypoint).
+          permissionGroups: [
+            'Workers Routes Write',
+            'DNS Write',
+            'Zone Read',
+            'Dynamic URL Redirects Read',
+            'Dynamic URL Redirects Write'
+          ],
           resources: {
             [accountResource]: { 'com.cloudflare.api.account.zone.*': '*' }
           }

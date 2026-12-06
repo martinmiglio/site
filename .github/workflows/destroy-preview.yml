@@ -38,6 +38,7 @@ jobs:
         run: bunx alchemy destroy --stage pr-${{ github.event.pull_request.number }} --yes
 
       - name: Deactivate deployment records
+        if: ${{ !cancelled() }}
         uses: martinmiglio/touchdown@a9758f12d367ec09f7b65ab6234dec47e1e1115b
         with:
           mode: deactivate

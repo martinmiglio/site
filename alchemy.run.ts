@@ -1,6 +1,7 @@
 import * as Cloudflare from '@alchemy.run/cloudflare'
 import * as Alchemy from 'alchemy'
 import { Stage } from 'alchemy'
+import * as RemovalPolicy from 'alchemy/RemovalPolicy'
 import * as Config from 'effect/Config'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
@@ -97,7 +98,11 @@ export default Alchemy.Stack(
       },
       dev: { port: 3000 },
       ...domain
-    })
+    }).pipe(
+      // Same intent as the old `protect: ['production']`: a typo'd destroy or
+      // a replacing prop change must not take production down.
+      RemovalPolicy.protect(isProduction)
+    )
 
     return {
       stage,

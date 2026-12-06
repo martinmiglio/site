@@ -14,7 +14,11 @@ All deploys run in GitHub Actions with a scoped Cloudflare API token.
 | `pr-<N>`     | open/sync PR     | `pr-<N>.preview-site.martinmiglio.dev` |
 
 Workflows live in `.github/workflows/`. Preview stages are torn down when the PR closes.
-`www.martinmiglio.dev` 301s to the apex.
+
+Custom hostnames are planned but gated until the DNS handoff: production is
+`martinmiglio.dev` (with `www` 301-ing to the apex) and previews are
+`pr-<N>.preview-site.martinmiglio.dev`, but until `ALLOW_CUSTOM_DOMAINS=1` is set
+every deploy stays on `workers.dev`.
 
 ## Local dev
 

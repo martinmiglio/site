@@ -21,10 +21,10 @@ jobs:
     runs-on: ubuntu-24.04-arm
     env:
       STAGE: production
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       # Custom hostnames are opt-in: empty variables keep the deploy on
-      # workers.dev until the zone is active.
+      # workers.dev until the zone is active. ALLOW_CUSTOM_DOMAINS is the
+      # hard gate in alchemy.run.ts.
+      ALLOW_CUSTOM_DOMAINS: ${{ vars.ALLOW_CUSTOM_DOMAINS }}
       WEBSITE_DOMAIN: ${{ vars.WEBSITE_DOMAIN }}
       WEBSITE_REDIRECTS: ${{ vars.WEBSITE_REDIRECTS }}
     steps:
@@ -62,16 +62,28 @@ jobs:
 
       - name: Deploy
         id: deploy
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: bunx alchemy deploy --stage "$STAGE" --yes
 
       - name: Read deploy URL
         id: url
         if: steps.deploy.outcome == 'success'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
+          set -euo pipefail
           URL=$(bunx alchemy state read "martin-site/$STAGE/output" --log-format json --no-input \
             | jq -r 'select(.kind == "output") | .data.text' \
-            | jq -r .url)
-          echo "url=$URL" >> "$GITHUB_OUTPUT"
+            | sed -n '/^{/,/^}/p' \
+            | jq -r '.url // empty')
+          case "$URL" in
+            http://*|https://*) ;;
+            *) echo "no deploy URL in state (got '$URL')" >&2; exit 1 ;;
+          esac
+          printf 'url=%s\n' "$URL" >> "$GITHUB_OUTPUT"
 
       - name: Finish deployment record
         if: ${{ !cancelled() }}
@@ -80,5 +92,5 @@ jobs:
           mode: finish
           group: production
           targets: '[{"environment":"production","url":"${{ steps.url.outputs.url }}"}]'
-          status: ${{ steps.deploy.outcome == 'success' && steps.url.outcome == 'success' && 'success' || 'failure' }}
+          status: ${{ steps.deploy.outcome == 'success' && steps.url.outputs.url != '' && 'success' || 'failure' }}
           retire-production: true
