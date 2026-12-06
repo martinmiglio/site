@@ -1,6 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig",
-  "include": ["src/**/*.ts", "src/**/*.tsx", "icons/**/*.ts", "icons/**/*.tsx"],
+  "include": ["src/**/*.ts", "src/**/*.tsx", "icons/**/*.ts", "icons/**/*.tsx", "alchemy.run.ts"],
   "exclude": ["node_modules", "dist", ".sst", ".output"],
   "compilerOptions": {
     "target": "ES2022",

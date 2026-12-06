@@ -6,7 +6,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
   pull-requests: write
 
 env:
@@ -18,9 +17,17 @@ concurrency:
 
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    # Secrets are not exposed to fork or Dependabot PRs. Skipping keeps those
+    # PRs on Checks only instead of failing a deploy that cannot run.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-24.04-arm
     outputs:
-      preview_url: ${{ steps.get_url.outputs.url }}
+      preview_url: ${{ steps.url.outputs.url }}
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
     steps:
       - uses: actions/checkout@v6
 
@@ -35,13 +42,6 @@ jobs:
           restore-keys: |
             bun-${{ runner.os }}-
 
-      - uses: actions/cache@v5
-        with:
-          path: .sst/platform
-          key: sst-${{ runner.os }}-${{ hashFiles('bun.lock', 'sst.config.ts') }}
-          restore-keys: |
-            sst-${{ runner.os }}-
-
       - uses: astral-sh/setup-uv@v8.1.0
         with:
           enable-cache: true
@@ -50,25 +50,26 @@ jobs:
       - name: Sync resume Python env (rendercv)
         run: uv sync --project resume --frozen
 
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6
-        with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: us-east-1
-
       - run: bun install --frozen-lockfile
 
-      - name: Deploy
-        run: bun sst deploy --stage ${{ env.STAGE_NAME }}
-
-      - name: Get preview URL
-        id: get_url
+      - name: Resolve preview hostname
         run: |
-          URL=$(jq -r '.url' .sst/outputs.json)
-          echo "url=$URL" >> $GITHUB_OUTPUT
+          if [ -n "${{ vars.PREVIEW_DOMAIN_SUFFIX }}" ]; then
+            echo "WEBSITE_DOMAIN=$STAGE_NAME.${{ vars.PREVIEW_DOMAIN_SUFFIX }}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Deploy
+        run: bunx alchemy deploy --stage "$STAGE_NAME" --yes
+
+      - name: Read preview URL
+        id: url
+        run: |
+          URL=$(bunx alchemy state read "martin-site/$STAGE_NAME/output" | jq -r .url)
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
 
   comment:
     needs: deploy
+    if: needs.deploy.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Find existing comment

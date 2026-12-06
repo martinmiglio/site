@@ -3,10 +3,19 @@ name: Deploy
 on:
   push:
     branches: [master, develop]
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: Alchemy stage to deploy
+        required: true
+        default: production
+        type: choice
+        options:
+          - production
+          - develop
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: deploy-${{ github.ref_name }}
@@ -14,7 +23,10 @@ concurrency:
 
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
     steps:
       - uses: actions/checkout@v6
 
@@ -29,13 +41,6 @@ jobs:
           restore-keys: |
             bun-${{ runner.os }}-
 
-      - uses: actions/cache@v5
-        with:
-          path: .sst/platform
-          key: sst-${{ runner.os }}-${{ hashFiles('bun.lock', 'sst.config.ts') }}
-          restore-keys: |
-            sst-${{ runner.os }}-
-
       - uses: astral-sh/setup-uv@v8.1.0
         with:
           enable-cache: true
@@ -44,22 +49,27 @@ jobs:
       - name: Sync resume Python env (rendercv)
         run: uv sync --project resume --frozen
 
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6
-        with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: us-east-1
-
       - run: bun install --frozen-lockfile
 
-      - name: Resolve stage
-        id: stage
+      - name: Resolve stage and hostname
         run: |
-          if [ "${{ github.ref_name }}" = "master" ]; then
-            echo "name=production" >> $GITHUB_OUTPUT
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            STAGE="${{ inputs.stage }}"
+          elif [ "${{ github.ref_name }}" = "master" ]; then
+            STAGE="production"
           else
-            echo "name=${{ github.ref_name }}" >> $GITHUB_OUTPUT
+            STAGE="${{ github.ref_name }}"
+          fi
+          echo "STAGE=$STAGE" >> "$GITHUB_ENV"
+
+          # Custom hostnames are opt-in: a deploy without them only gets a
+          # workers.dev URL, so this can run before the zone is active.
+          if [ "$STAGE" = "production" ] && [ -n "${{ vars.WEBSITE_DOMAIN }}" ]; then
+            echo "WEBSITE_DOMAIN=${{ vars.WEBSITE_DOMAIN }}" >> "$GITHUB_ENV"
+            echo "WEBSITE_ALIASES=${{ vars.WEBSITE_ALIASES }}" >> "$GITHUB_ENV"
+          elif [ "$STAGE" != "production" ] && [ -n "${{ vars.PREVIEW_DOMAIN_SUFFIX }}" ]; then
+            echo "WEBSITE_DOMAIN=$STAGE.${{ vars.PREVIEW_DOMAIN_SUFFIX }}" >> "$GITHUB_ENV"
           fi
 
       - name: Deploy
-        run: bun sst deploy --stage ${{ steps.stage.outputs.name }}
+        run: bunx alchemy deploy --stage "$STAGE" --yes

@@ -1,17 +1,12 @@
 import tailwindcss from '@tailwindcss/vite'
 import { tanstackStart } from '@tanstack/react-start/plugin/vite'
 import viteReact from '@vitejs/plugin-react'
-import { nitro } from 'nitro/vite'
 import { defineConfig } from 'vite'
 import { resumePdfPlugin } from './resume/vite-plugin'
 
 export default defineConfig({
   plugins: [
     resumePdfPlugin(),
-    nitro({
-      preset: 'aws-lambda',
-      awsLambda: { streaming: true }
-    }),
     tanstackStart({
       customViteReactPlugin: true,
       prerender: {
