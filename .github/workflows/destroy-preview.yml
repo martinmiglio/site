@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  deployments: write
 
 concurrency:
   group: deploy-${{ github.event.pull_request.number }}
@@ -35,3 +36,9 @@ jobs:
 
       - name: Remove Alchemy stage
         run: bunx alchemy destroy --stage pr-${{ github.event.pull_request.number }} --yes
+
+      - name: Deactivate deployment records
+        uses: martinmiglio/touchdown@a9758f12d367ec09f7b65ab6234dec47e1e1115b
+        with:
+          mode: deactivate
+          group: pr:${{ github.event.pull_request.number }}

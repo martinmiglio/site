@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  deployments: write
   pull-requests: write
 
 env:
@@ -58,14 +59,35 @@ jobs:
             echo "WEBSITE_DOMAIN=$STAGE_NAME.${{ vars.PREVIEW_DOMAIN_SUFFIX }}" >> "$GITHUB_ENV"
           fi
 
+      - name: Start deployment record
+        uses: martinmiglio/touchdown@a9758f12d367ec09f7b65ab6234dec47e1e1115b
+        with:
+          mode: start
+          group: pr:${{ github.event.pull_request.number }}
+          targets: '[{"environment":"pr-preview"}]'
+          transient: true
+
       - name: Deploy
+        id: deploy
         run: bunx alchemy deploy --stage "$STAGE_NAME" --yes
 
       - name: Read preview URL
         id: url
+        if: steps.deploy.outcome == 'success'
         run: |
-          URL=$(bunx alchemy state read "martin-site/$STAGE_NAME/output" | jq -r .url)
+          URL=$(bunx alchemy state read "martin-site/$STAGE_NAME/output" --log-format json --no-input \
+            | jq -r 'select(.kind == "output") | .data.text' \
+            | jq -r .url)
           echo "url=$URL" >> "$GITHUB_OUTPUT"
+
+      - name: Finish deployment record
+        if: ${{ !cancelled() }}
+        uses: martinmiglio/touchdown@a9758f12d367ec09f7b65ab6234dec47e1e1115b
+        with:
+          mode: finish
+          group: pr:${{ github.event.pull_request.number }}
+          targets: '[{"environment":"pr-preview","url":"${{ steps.url.outputs.url }}"}]'
+          status: ${{ steps.deploy.outcome == 'success' && steps.url.outcome == 'success' && 'success' || 'failure' }}
 
   comment:
     needs: deploy
