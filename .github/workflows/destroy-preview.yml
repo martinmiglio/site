@@ -6,14 +6,18 @@ on:
 
 permissions:
   contents: read
-  id-token: write
+  deployments: write
 
 concurrency:
   group: deploy-${{ github.event.pull_request.number }}
 
 jobs:
   destroy:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
     steps:
       - uses: actions/checkout@v6
 
@@ -28,20 +32,14 @@ jobs:
           restore-keys: |
             bun-${{ runner.os }}-
 
-      - uses: actions/cache@v5
-        with:
-          path: .sst/platform
-          key: sst-${{ runner.os }}-${{ hashFiles('bun.lock', 'sst.config.ts') }}
-          restore-keys: |
-            sst-${{ runner.os }}-
-
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6
-        with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: us-east-1
-
       - run: bun install --frozen-lockfile
 
-      - name: Remove SST stage
-        run: bun sst remove --stage pr-${{ github.event.pull_request.number }}
+      - name: Remove Alchemy stage
+        run: bunx alchemy destroy --stage pr-${{ github.event.pull_request.number }} --yes
+
+      - name: Deactivate deployment records
+        if: ${{ !cancelled() }}
+        uses: martinmiglio/touchdown@a9758f12d367ec09f7b65ab6234dec47e1e1115b
+        with:
+          mode: deactivate
+          group: pr:${{ github.event.pull_request.number }}

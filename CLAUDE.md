@@ -1,6 +1,5 @@
-- you can run the dev server using 'bun run dev:mono'
+- dev server: `bun run dev` (portless at https://site.localhost, random PORT 4000-4999); `bun run dev:cf` runs under Alchemy with the Worker runtime
 - always use bun over npm
-- `bun run dev` now serves via portless at https://site.localhost (stable hostname, random PORT 4000-4999); `dev:mono` still binds :3000 pending SST PORT-forwarding investigation
 - lint: `bun run lint` (oxlint) — fix: `bun run lint:fix`
 - format: `bun run format` (oxfmt) — check only: `bun run format:check`
 - combined fmt+lint check: `bun run check`

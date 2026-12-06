@@ -438,5 +438,9 @@ count.txt
 # sst
 .sst
 
+.alchemy
+
 # build-time generated resume PDF (vite plugin writes here)
 /public/resume.pdf
+
+.wrangler

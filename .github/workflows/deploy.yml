@@ -2,19 +2,27 @@ name: Deploy
 
 on:
   push:
-    branches: [master, develop]
+    branches: [master]
+  workflow_dispatch:
 
 permissions:
   contents: read
-  id-token: write
+  deployments: write
 
 concurrency:
-  group: deploy-${{ github.ref_name }}
+  group: deploy-production
   cancel-in-progress: false
 
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    # workflow_dispatch can pick any ref; keep production deploys on master.
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04-arm
+    env:
+      STAGE: production
+      ALLOW_CUSTOM_DOMAINS: ${{ vars.ALLOW_CUSTOM_DOMAINS }}
+      WEBSITE_DOMAIN: ${{ vars.WEBSITE_DOMAIN }}
+      WEBSITE_REDIRECTS: ${{ vars.WEBSITE_REDIRECTS }}
     steps:
       - uses: actions/checkout@v6
 
@@ -29,13 +37,6 @@ jobs:
           restore-keys: |
             bun-${{ runner.os }}-
 
-      - uses: actions/cache@v5
-        with:
-          path: .sst/platform
-          key: sst-${{ runner.os }}-${{ hashFiles('bun.lock', 'sst.config.ts') }}
-          restore-keys: |
-            sst-${{ runner.os }}-
-
       - uses: astral-sh/setup-uv@v8.1.0
         with:
           enable-cache: true
@@ -44,22 +45,48 @@ jobs:
       - name: Sync resume Python env (rendercv)
         run: uv sync --project resume --frozen
 
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6
-        with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: us-east-1
-
       - run: bun install --frozen-lockfile
 
-      - name: Resolve stage
-        id: stage
-        run: |
-          if [ "${{ github.ref_name }}" = "master" ]; then
-            echo "name=production" >> $GITHUB_OUTPUT
-          else
-            echo "name=${{ github.ref_name }}" >> $GITHUB_OUTPUT
-          fi
+      - name: Start deployment record
+        uses: martinmiglio/touchdown@a9758f12d367ec09f7b65ab6234dec47e1e1115b
+        with:
+          mode: start
+          group: production
+          targets: '[{"environment":"production"}]'
+          transient: false
+          production: true
 
       - name: Deploy
-        run: bun sst deploy --stage ${{ steps.stage.outputs.name }}
+        id: deploy
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: bunx alchemy deploy --stage "$STAGE" --yes
+
+      - name: Read deploy URL
+        id: url
+        if: steps.deploy.outcome == 'success'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          URL=$(bunx alchemy state read "martin-site/$STAGE/output" --log-format json --no-input \
+            | jq -r 'select(.kind == "output") | .data.text' \
+            | sed -n '/^{/,/^}/p' \
+            | jq -r '.url // empty')
+          case "$URL" in
+            http://*|https://*) ;;
+            *) echo "no deploy URL in state (got '$URL')" >&2; exit 1 ;;
+          esac
+          printf 'url=%s\n' "$URL" >> "$GITHUB_OUTPUT"
+
+      - name: Finish deployment record
+        if: ${{ !cancelled() }}
+        uses: martinmiglio/touchdown@a9758f12d367ec09f7b65ab6234dec47e1e1115b
+        with:
+          mode: finish
+          group: production
+          targets: '[{"environment":"production","url":"${{ steps.url.outputs.url }}"}]'
+          status: ${{ steps.deploy.outcome == 'success' && steps.url.outputs.url != '' && 'success' || 'failure' }}
+          retire-production: true

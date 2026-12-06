@@ -6,7 +6,7 @@ on:
 
 permissions:
   contents: read
-  id-token: write
+  deployments: write
   pull-requests: write
 
 env:
@@ -18,9 +18,14 @@ concurrency:
 
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-24.04-arm
     outputs:
-      preview_url: ${{ steps.get_url.outputs.url }}
+      preview_url: ${{ steps.url.outputs.url }}
+    env:
+      ALLOW_CUSTOM_DOMAINS: ${{ vars.ALLOW_CUSTOM_DOMAINS }}
     steps:
       - uses: actions/checkout@v6
 
@@ -35,13 +40,6 @@ jobs:
           restore-keys: |
             bun-${{ runner.os }}-
 
-      - uses: actions/cache@v5
-        with:
-          path: .sst/platform
-          key: sst-${{ runner.os }}-${{ hashFiles('bun.lock', 'sst.config.ts') }}
-          restore-keys: |
-            sst-${{ runner.os }}-
-
       - uses: astral-sh/setup-uv@v8.1.0
         with:
           enable-cache: true
@@ -50,25 +48,61 @@ jobs:
       - name: Sync resume Python env (rendercv)
         run: uv sync --project resume --frozen
 
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6
-        with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: us-east-1
-
       - run: bun install --frozen-lockfile
 
-      - name: Deploy
-        run: bun sst deploy --stage ${{ env.STAGE_NAME }}
-
-      - name: Get preview URL
-        id: get_url
+      - name: Resolve preview hostname
+        env:
+          SUFFIX: ${{ vars.PREVIEW_DOMAIN_SUFFIX }}
         run: |
-          URL=$(jq -r '.url' .sst/outputs.json)
-          echo "url=$URL" >> $GITHUB_OUTPUT
+          if [ -n "$SUFFIX" ]; then
+            echo "WEBSITE_DOMAIN=$STAGE_NAME.$SUFFIX" >> "$GITHUB_ENV"
+          fi
+
+      - name: Start deployment record
+        uses: martinmiglio/touchdown@a9758f12d367ec09f7b65ab6234dec47e1e1115b
+        with:
+          mode: start
+          group: pr:${{ github.event.pull_request.number }}
+          targets: '[{"environment":"pr-preview"}]'
+          transient: true
+
+      - name: Deploy
+        id: deploy
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: bunx alchemy deploy --stage "$STAGE_NAME" --yes
+
+      - name: Read preview URL
+        id: url
+        if: steps.deploy.outcome == 'success'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          URL=$(bunx alchemy state read "martin-site/$STAGE_NAME/output" --log-format json --no-input \
+            | jq -r 'select(.kind == "output") | .data.text' \
+            | sed -n '/^{/,/^}/p' \
+            | jq -r '.url // empty')
+          case "$URL" in
+            http://*|https://*) ;;
+            *) echo "no preview URL in state (got '$URL')" >&2; exit 1 ;;
+          esac
+          printf 'url=%s\n' "$URL" >> "$GITHUB_OUTPUT"
+
+      - name: Finish deployment record
+        if: ${{ !cancelled() }}
+        uses: martinmiglio/touchdown@a9758f12d367ec09f7b65ab6234dec47e1e1115b
+        with:
+          mode: finish
+          group: pr:${{ github.event.pull_request.number }}
+          targets: '[{"environment":"pr-preview","url":"${{ steps.url.outputs.url }}"}]'
+          status: ${{ steps.deploy.outcome == 'success' && steps.url.outputs.url != '' && 'success' || 'failure' }}
 
   comment:
     needs: deploy
+    if: needs.deploy.result == 'success' && needs.deploy.outputs.preview_url != ''
     runs-on: ubuntu-latest
     steps:
       - name: Find existing comment

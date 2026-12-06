@@ -9,7 +9,7 @@ Stage→domain mapping, runtime, DNS zone, trust-policy `sub` list, and SST app 
 
 ## Invariants
 
-- **CI owns `production` and `develop` deploys.** Local `sst deploy` to them works for recovery or one-offs; routine deploys should go through a PR.
+- **CI owns `production` deploys.** Local `sst deploy` works for recovery or one-offs; routine deploys go through a PR.
 - **OIDC bootstrap is production-only** — keeps bootstrap resources in one place.
 - **The deploy role's broad IAM scope is intentional** for a personal site. Don't scope it down unprompted — revisit if this ever gets collaborators or real user data.
 
