@@ -12,9 +12,9 @@ import * as Option from 'effect/Option'
  * injected), uploads the client build as Worker static assets, and deploys
  * the TanStack Start server bundle as the Worker entry.
  *
- * Custom hostnames are opt-in via env so a first deploy (or a preview stage)
- * only gets a workers.dev URL and can never steal the apex before the zone is
- * active in the account.
+ * Custom hostnames are opt-in via env and hard-gated behind
+ * ALLOW_CUSTOM_DOMAINS=1, so a first deploy (or a preview stage) only gets a
+ * workers.dev URL and can never attach the apex before the DNS handoff.
  *
  *   bunx alchemy deploy --stage production
  *   bunx alchemy deploy --stage pr-123
@@ -46,6 +46,20 @@ export default Alchemy.Stack(
       Effect.map((value) => (value.length > 0 ? Option.some(value) : Option.none<string>()))
     )
 
+    // Hard gate: custom hostnames are DNS changes. Until the DNS cutover is
+    // handed off, deploys must stay on workers.dev even if the hostname
+    // variables are set.
+    const allowCustomDomains = yield* Config.String('ALLOW_CUSTOM_DOMAINS').pipe(
+      Config.withDefault('0'),
+      Effect.map((value) => value.trim() === '1')
+    )
+
+    if (!allowCustomDomains && Option.isSome(websiteDomain)) {
+      yield* Effect.logWarning(
+        'WEBSITE_DOMAIN is set but ALLOW_CUSTOM_DOMAINS != 1 — deploying without custom domains'
+      )
+    }
+
     const aliases = Option.getOrElse(websiteAliases, () => '')
       .split(',')
       .map((alias) => alias.trim())
@@ -56,16 +70,18 @@ export default Alchemy.Stack(
       .map((redirect) => redirect.trim())
       .filter(Boolean)
 
-    const domain = Option.match(websiteDomain, {
-      onNone: () => ({}),
-      onSome: (name) => ({
-        domain: {
-          name,
-          ...(aliases.length > 0 ? { aliases } : {}),
-          ...(redirects.length > 0 ? { redirects } : {})
-        }
-      })
-    })
+    const domain = allowCustomDomains
+      ? Option.match(websiteDomain, {
+          onNone: () => ({}),
+          onSome: (name) => ({
+            domain: {
+              name,
+              ...(aliases.length > 0 ? { aliases } : {}),
+              ...(redirects.length > 0 ? { redirects } : {})
+            }
+          })
+        })
+      : {}
 
     const site = yield* Cloudflare.Website.Vite('Website', {
       name: isProduction ? 'martin-site' : `martin-site-${stage}`,

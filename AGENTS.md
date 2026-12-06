@@ -26,7 +26,7 @@ Personal site for Martin Miglio. Single app, not a monorepo. TanStack Start on C
 
 - Local dev is `bun run dev` (portless + vite). `bun run dev:cf` runs under Alchemy with the Worker runtime.
 - Deploys are CI-driven: `master` → `production`, PRs → `pr-<N>` previews (auto-destroyed on close).
-- Custom hostnames are opt-in via `WEBSITE_DOMAIN`, `WEBSITE_REDIRECTS`, and `PREVIEW_DOMAIN_SUFFIX` — unset variables keep a stage on `workers.dev`.
+- Custom hostnames are opt-in via `WEBSITE_DOMAIN`, `WEBSITE_REDIRECTS`, and `PREVIEW_DOMAIN_SUFFIX` — and ignored unless `ALLOW_CUSTOM_DOMAINS=1`. Unset keeps a stage on `workers.dev`.
 - `bunx alchemy deploy --stage <stage>` is the manual escape hatch; production is CI-owned.
 
 ## Editing this doc
