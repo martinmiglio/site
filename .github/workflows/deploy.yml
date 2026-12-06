@@ -16,6 +16,7 @@ on:
 
 permissions:
   contents: read
+  deployments: write
 
 concurrency:
   group: deploy-${{ github.ref_name }}
@@ -66,10 +67,50 @@ jobs:
           # workers.dev URL, so this can run before the zone is active.
           if [ "$STAGE" = "production" ] && [ -n "${{ vars.WEBSITE_DOMAIN }}" ]; then
             echo "WEBSITE_DOMAIN=${{ vars.WEBSITE_DOMAIN }}" >> "$GITHUB_ENV"
-            echo "WEBSITE_ALIASES=${{ vars.WEBSITE_ALIASES }}" >> "$GITHUB_ENV"
+            echo "WEBSITE_REDIRECTS=${{ vars.WEBSITE_REDIRECTS }}" >> "$GITHUB_ENV"
           elif [ "$STAGE" != "production" ] && [ -n "${{ vars.PREVIEW_DOMAIN_SUFFIX }}" ]; then
             echo "WEBSITE_DOMAIN=$STAGE.${{ vars.PREVIEW_DOMAIN_SUFFIX }}" >> "$GITHUB_ENV"
           fi
 
+      - name: Resolve deployment target
+        id: record
+        run: |
+          if [ "$STAGE" = "production" ]; then
+            echo "environment=production" >> "$GITHUB_OUTPUT"
+            echo "production=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "environment=staging" >> "$GITHUB_OUTPUT"
+            echo "production=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Start deployment record
+        uses: martinmiglio/touchdown@a9758f12d367ec09f7b65ab6234dec47e1e1115b
+        with:
+          mode: start
+          group: ${{ env.STAGE }}
+          targets: '[{"environment":"${{ steps.record.outputs.environment }}"}]'
+          transient: false
+          production: ${{ steps.record.outputs.production }}
+
       - name: Deploy
+        id: deploy
         run: bunx alchemy deploy --stage "$STAGE" --yes
+
+      - name: Read deploy URL
+        id: url
+        if: steps.deploy.outcome == 'success'
+        run: |
+          URL=$(bunx alchemy state read "martin-site/$STAGE/output" --log-format json --no-input \
+            | jq -r 'select(.kind == "output") | .data.text' \
+            | jq -r .url)
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+
+      - name: Finish deployment record
+        if: ${{ !cancelled() }}
+        uses: martinmiglio/touchdown@a9758f12d367ec09f7b65ab6234dec47e1e1115b
+        with:
+          mode: finish
+          group: ${{ env.STAGE }}
+          targets: '[{"environment":"${{ steps.record.outputs.environment }}","url":"${{ steps.url.outputs.url }}"}]'
+          status: ${{ steps.deploy.outcome == 'success' && steps.url.outcome == 'success' && 'success' || 'failure' }}
+          retire-production: true

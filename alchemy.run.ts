@@ -40,10 +40,20 @@ export default Alchemy.Stack(
       Effect.map((value) => value.trim()),
       Effect.map((value) => (value.length > 0 ? Option.some(value) : Option.none<string>()))
     )
+    const websiteRedirects = yield* Config.String('WEBSITE_REDIRECTS').pipe(
+      Config.withDefault(''),
+      Effect.map((value) => value.trim()),
+      Effect.map((value) => (value.length > 0 ? Option.some(value) : Option.none<string>()))
+    )
 
     const aliases = Option.getOrElse(websiteAliases, () => '')
       .split(',')
       .map((alias) => alias.trim())
+      .filter(Boolean)
+
+    const redirects = Option.getOrElse(websiteRedirects, () => '')
+      .split(',')
+      .map((redirect) => redirect.trim())
       .filter(Boolean)
 
     const domain = Option.match(websiteDomain, {
@@ -51,7 +61,8 @@ export default Alchemy.Stack(
       onSome: (name) => ({
         domain: {
           name,
-          ...(aliases.length > 0 ? { aliases } : {})
+          ...(aliases.length > 0 ? { aliases } : {}),
+          ...(redirects.length > 0 ? { redirects } : {})
         }
       })
     })
