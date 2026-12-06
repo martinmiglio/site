@@ -15,15 +15,10 @@ concurrency:
 
 jobs:
   deploy:
-    # workflow_dispatch can select a ref; never deploy a non-master ref to
-    # production.
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04-arm
     env:
       STAGE: production
-      # Custom hostnames are opt-in: empty variables keep the deploy on
-      # workers.dev until the zone is active. ALLOW_CUSTOM_DOMAINS is the
-      # hard gate in alchemy.run.ts.
       ALLOW_CUSTOM_DOMAINS: ${{ vars.ALLOW_CUSTOM_DOMAINS }}
       WEBSITE_DOMAIN: ${{ vars.WEBSITE_DOMAIN }}
       WEBSITE_REDIRECTS: ${{ vars.WEBSITE_REDIRECTS }}

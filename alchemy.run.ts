@@ -9,14 +9,6 @@ import * as Option from 'effect/Option'
 /**
  * martinmiglio.dev on Cloudflare.
  *
- * Alchemy runs the app's own Vite build (with Alchemy's Cloudflare plugin
- * injected), uploads the client build as Worker static assets, and deploys
- * the TanStack Start server bundle as the Worker entry.
- *
- * Custom hostnames are opt-in via env and hard-gated behind
- * ALLOW_CUSTOM_DOMAINS=1, so a first deploy (or a preview stage) only gets a
- * workers.dev URL and can never attach the apex before the DNS handoff.
- *
  *   bunx alchemy deploy --stage production
  *   bunx alchemy deploy --stage pr-123
  *   bunx alchemy destroy --stage pr-123
@@ -47,9 +39,6 @@ export default Alchemy.Stack(
       Effect.map((value) => (value.length > 0 ? Option.some(value) : Option.none<string>()))
     )
 
-    // Hard gate: custom hostnames are DNS changes. Until the DNS cutover is
-    // handed off, deploys must stay on workers.dev even if the hostname
-    // variables are set.
     const allowCustomDomains = yield* Config.String('ALLOW_CUSTOM_DOMAINS').pipe(
       Config.withDefault('0'),
       Effect.map((value) => value.trim() === '1')
@@ -93,16 +82,11 @@ export default Alchemy.Stack(
       workersDev: true,
       assets: {
         htmlHandling: 'drop-trailing-slash',
-        // Previews are public URLs; keep them out of search indexes.
         ...(isProduction ? {} : { headers: '/*\n  X-Robots-Tag: noindex\n' })
       },
       dev: { port: 3000 },
       ...domain
-    }).pipe(
-      // Same intent as the old `protect: ['production']`: a typo'd destroy or
-      // a replacing prop change must not take production down.
-      RemovalPolicy.protect(isProduction)
-    )
+    }).pipe(RemovalPolicy.protect(isProduction))
 
     return {
       stage,

@@ -18,8 +18,6 @@ concurrency:
 
 jobs:
   deploy:
-    # Secrets are not exposed to fork or Dependabot PRs. Skipping keeps those
-    # PRs on Checks only instead of failing a deploy that cannot run.
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.actor != 'dependabot[bot]'
