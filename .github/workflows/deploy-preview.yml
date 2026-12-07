@@ -24,8 +24,6 @@ jobs:
     runs-on: ubuntu-24.04-arm
     outputs:
       preview_url: ${{ steps.url.outputs.url }}
-    env:
-      ALLOW_CUSTOM_DOMAINS: ${{ vars.ALLOW_CUSTOM_DOMAINS }}
     steps:
       - uses: actions/checkout@v6
 
@@ -49,14 +47,6 @@ jobs:
         run: uv sync --project resume --frozen
 
       - run: bun install --frozen-lockfile
-
-      - name: Resolve preview hostname
-        env:
-          SUFFIX: ${{ vars.PREVIEW_DOMAIN_SUFFIX }}
-        run: |
-          if [ -n "$SUFFIX" ]; then
-            echo "WEBSITE_DOMAIN=$STAGE_NAME.$SUFFIX" >> "$GITHUB_ENV"
-          fi
 
       - name: Start deployment record
         uses: martinmiglio/touchdown@a9758f12d367ec09f7b65ab6234dec47e1e1115b
