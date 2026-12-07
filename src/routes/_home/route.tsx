@@ -9,10 +9,6 @@ export const Route = createFileRoute('/_home')({
 /** Matches the `.route-content` exit transition in index.css. */
 const CONTENT_EXIT_MS = 140
 
-function prefersReducedMotion(): boolean {
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
-}
-
 function RouteComponent() {
   const { pathname } = useLocation()
   const navigate = useNavigate()
@@ -31,11 +27,6 @@ function RouteComponent() {
 
     leavingRef.current = true
     restoreFocusRef.current = true
-    if (prefersReducedMotion()) {
-      navigate({ to: '/' })
-      leavingRef.current = false
-      return
-    }
 
     exitFromRef.current = pathname
     setLeaving(true)
@@ -92,12 +83,12 @@ function RouteComponent() {
   }, [isHome, pathname])
 
   // The reading pane, not the window, owns the scroll on desktop; small screens
-  // scroll the document, so reset that too.
+  // scroll the document, so reset both without a JS breakpoint check.
   useEffect(() => {
     if (isHome) return
 
     paneRef.current?.scrollTo({ top: 0 })
-    if (window.matchMedia('(max-width: 767px)').matches) window.scrollTo({ top: 0 })
+    window.scrollTo({ top: 0 })
   }, [isHome, pathname])
 
   return (

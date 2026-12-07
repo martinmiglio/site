@@ -8,7 +8,9 @@ export default function AboutPage() {
         {/* Sticky Back Button */}
         <StickyBackButton />
         {/* Page Title */}
-        <h1 className="mb-6 font-bold text-2xl text-theme-800 tracking-tight sm:text-3xl">ABOUT</h1>
+        <h1 className="mb-6 font-bold text-2xl text-theme-800 tracking-tight sm:text-3xl md:sr-only">
+          ABOUT
+        </h1>
 
         {/* Bio Content */}
         <div className="space-y-6 text-lg text-theme-700 leading-relaxed">

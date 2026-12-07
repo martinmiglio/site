@@ -238,8 +238,8 @@
   }
 }
 
-/* Reading pane: fade up as the capsules clear (the sweep runs ~330ms), fade out
-   before the route changes back home. */
+/* Reading pane: fade up quickly under the parting pills, fade out before the
+   route changes back home. */
 @keyframes routeContentIn {
   from {
     opacity: 0;
@@ -252,11 +252,11 @@
 }
 
 .route-content {
-  animation: routeContentIn 190ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+  animation: routeContentIn 170ms cubic-bezier(0.22, 1, 0.36, 1) 70ms both;
 }
 
 /* Small screens swap whole pages and never show the capsules, so the content
-   lands right away instead of waiting on a sweep that is not happening. */
+   lands right away instead of waiting on a parting motion that is not happening. */
 @media (max-width: 767px) {
   .route-content {
     animation-duration: 140ms;
@@ -327,11 +327,11 @@
   --gap-scale: 0.65;
   --capsules-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --capsules-spring-duration: 650ms;
-  --capsules-exit-duration: 330ms;
-  --capsules-return-duration: 220ms;
+  --capsules-exit-duration: 340ms;
+  --capsules-return-duration: 320ms;
   --capsules-exit-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --capsules-stagger: 26ms;
-  /* The stage itself never moves: the columns carry the exit so their stagger reads. */
+  --capsules-stagger: 22ms;
+  /* The stage itself never moves: the pills carry the exit so their stagger reads. */
   transition:
     --pointer-x var(--capsules-spring-duration) var(--capsules-spring),
     --pointer-y var(--capsules-spring-duration) var(--capsules-spring),
@@ -348,9 +348,6 @@
   position: relative;
   height: 100%;
   flex: 1;
-  transition:
-    transform var(--capsules-return-duration) var(--capsules-exit-ease),
-    opacity var(--capsules-return-duration) ease-in;
   --column-index: var(--column-index-desktop);
   /* abs(column-center - cursor-column), via the max(x, -x) idiom. */
   --cursor-column-distance: max(
@@ -397,6 +394,8 @@
     -18px -18px 30px rgba(255, 255, 255, 0.95),
     inset 6px 6px 14px rgba(255, 255, 255, 0.55),
     inset -6px -6px 14px rgba(120, 138, 120, 0.18);
+  will-change: transform;
+  transition: transform var(--capsules-return-duration) var(--capsules-exit-ease);
 }
 
 .capsules-pill--top {
@@ -435,28 +434,32 @@
   );
 }
 
-/* Reading routes: the capsules sweep off to the right so the content lands on a
-   clean page. Each column travels just far enough to clear the right edge (the
-   stage starts at 40vw, so later columns need less), which keeps the pills on
-   screen for the whole move instead of blinking away. The per-column delay
-   gives the sweep a readable ripple; both the delay and the longer duration
-   apply on the way out only — coming home, the columns snap back together
-   behind the reading pane's exit fade. */
-[data-nav-state='detail'] .capsules-col {
-  --capsules-exit-travel: max(
-    8vw,
-    calc(64vw - var(--column-index-desktop) * (76vw / var(--visible-column-count)))
-  );
-  transform: translate3d(var(--capsules-exit-travel), 0, 0);
-  opacity: 0;
-  transition-duration: var(--capsules-exit-duration);
-  transition-delay: calc(var(--column-index-desktop) * var(--capsules-stagger));
+/* Reading routes: the pills split vertically — top halves rise off the top
+   edge, bottom halves drop off the bottom — so the pane opens from the middle
+   and the text fades in underneath. Each column trails by a hair for a readable
+   ripple. The pills stay solid while they part (no premature fade), and only
+   the compositor-only transform moves. Coming home, all pills slide back to
+   their resting gap behind the pane's exit fade. */
+@media (min-width: 768px) {
+  [data-nav-state='detail'] .capsules-pill {
+    transition-duration: var(--capsules-exit-duration);
+    transition-timing-function: var(--capsules-exit-ease);
+    transition-delay: calc(var(--column-index-desktop) * var(--capsules-stagger));
+  }
+
+  [data-nav-state='detail'] .capsules-pill--top {
+    transform: translate3d(0, -115dvh, 0);
+  }
+
+  [data-nav-state='detail'] .capsules-pill--bottom {
+    transform: translate3d(0, 115dvh, 0);
+  }
 }
 
 [data-nav-state='detail'] .capsules-wash {
   opacity: 0;
-  /* Ease in: the wash keeps masking the left of the stage while the pills slide
-     out, then thins out as the sweep finishes. */
+  /* Ease in: the wash keeps masking the left of the stage while the pills
+     part, then thins out as the opening settles. */
   transition-duration: var(--capsules-exit-duration);
   transition-timing-function: ease-in;
 }
@@ -474,6 +477,7 @@
   .route-content[data-leaving='true'],
   .capsules-stage,
   .capsules-col,
+  .capsules-pill,
   .capsules-wash {
     animation: none;
     transition: none;

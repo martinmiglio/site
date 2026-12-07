@@ -41,11 +41,29 @@ export default function HomePage({ children, hideNav, onNavigateHome }: HomePage
     onNavigateHome()
   }
 
+  // Anywhere blank on the left half closes the reading pane on desktop. Links,
+  // buttons and text selections are left alone so the nav keeps working.
+  const onLeftPaneClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (isHome || !onNavigateHome) return
+    const target = event.target as Element | null
+    if (target?.closest('a, button, input, select, textarea, [role="button"]')) return
+    if (window.getSelection()?.toString()) return
+    onNavigateHome()
+  }
+
   return (
     <div className="flex h-full grow items-start">
       {/* Left Side - Menu */}
+      {/* Escape is the keyboard path home, so this click target needs no key handler. */}
+      {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
       <div
-        className={cn('flex w-1/2 flex-col justify-center px-8 py-16', hideNav && 'hidden md:flex')}
+        onClick={onLeftPaneClick}
+        className={cn(
+          'flex w-1/2 cursor-default flex-col justify-center px-8 py-16',
+          // Reading routes stretch the column to the full pane so the whole
+          // left half is a click-to-close target without moving the nav.
+          hideNav && 'hidden h-full md:flex md:h-dvh md:justify-start'
+        )}
       >
         {/* Main Title */}
         <h1 className="mb-12 font-extrabold text-5xl text-theme-950 sm:text-6xl md:text-7xl">

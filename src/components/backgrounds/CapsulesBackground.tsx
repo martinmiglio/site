@@ -122,15 +122,19 @@ const attachStage = (stage: HTMLDivElement | null) => {
 
 export default function CapsulesBackground() {
   const { pathname } = useLocation()
+  const isDetail = DETAIL_PATHS.has(pathname)
 
   return (
     <div
-      className="-z-50 pointer-events-none fixed inset-0 overflow-hidden"
+      // On a reading route the layer lifts above the (right-half) pane so the
+      // pills part over the text as it fades in. The clip keeps the left nav
+      // untouched; the washed-out base is the body background already.
+      className={`pointer-events-none fixed inset-0 overflow-hidden ${
+        isDetail ? '-z-50 md:z-20 md:[clip-path:inset(0_0_0_50%)]' : '-z-50'
+      }`}
       aria-hidden="true"
-      data-nav-state={DETAIL_PATHS.has(pathname) ? 'detail' : 'home'}
+      data-nav-state={isDetail ? 'detail' : 'home'}
     >
-      <div className="absolute inset-0 bg-theme-50" />
-
       <div
         ref={attachStage}
         className="capsules-stage absolute top-[-8%] right-[-8%] bottom-[-8%] left-[45%] flex gap-[1.5%] md:right-auto md:bottom-auto md:left-[40%] md:h-[116%] md:w-[76%]"

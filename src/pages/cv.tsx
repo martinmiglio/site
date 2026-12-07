@@ -153,7 +153,7 @@ export default function CVPage() {
         <StickyBackButton />
         <section className="space-y-8 print:space-y-6" id="to-pdf">
           {/* Page Title */}
-          <h1 className="mb-6 font-bold text-2xl text-theme-800 tracking-tight sm:text-3xl">
+          <h1 className="mb-6 font-bold text-2xl text-theme-800 tracking-tight sm:text-3xl md:sr-only">
             EXPERIENCE
           </h1>
 
