@@ -1,4 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Golos+Text:wght@400..900&family=Source+Code+Pro:ital,wght@0,200..900;1,200..900&display=swap');
 @import 'tailwindcss';
 
 @plugin "tailwindcss-animate";
@@ -74,14 +73,6 @@
   --color-theme-800: var(--theme-800);
   --color-theme-900: var(--theme-900);
   --color-theme-950: var(--theme-950);
-
-  /* Font families */
-  --font-family-sans:
-    'Golos Text', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
-    'Segoe UI Symbol', 'Noto Color Emoji';
-  --font-family-mono:
-    'Source Code Pro', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono',
-    'Courier New', monospace;
 }
 
 :root {

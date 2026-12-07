@@ -74,7 +74,6 @@
     "typescript": "^6.0.3",
     "vite": "^8.0.8",
     "vitest": "^4.0.15",
-    "web-vitals": "^5.1.0",
     "yaml": "^2.9.0"
   },
   "engines": {
