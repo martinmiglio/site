@@ -1,3 +1,4 @@
+import { useLocation } from '@tanstack/react-router'
 import type React from 'react'
 
 type Tone = 'light' | 'mid' | 'deep' | 'accent'
@@ -18,6 +19,10 @@ const COLUMNS: Column[] = [
   { id: 'c5', setpointY: 0.7, gapSize: 0.07, tone: 'mid' },
   { id: 'c6', setpointY: 0.33, gapSize: 0.06, tone: 'accent' }
 ]
+
+// Only the two reading routes clear the capsules; `/404` and any unknown URL
+// still show them behind the shell.
+const DETAIL_PATHS: ReadonlySet<string> = new Set(['/about', '/cv'])
 
 // Desktop-only columns are display:none on mobile, so their -1 mobile index is never read.
 const COLUMN_INDICES: { desktopIndex: number; mobileIndex: number }[] = (() => {
@@ -116,8 +121,14 @@ const attachStage = (stage: HTMLDivElement | null) => {
 }
 
 export default function CapsulesBackground() {
+  const { pathname } = useLocation()
+
   return (
-    <div className="-z-50 pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
+    <div
+      className="-z-50 pointer-events-none fixed inset-0 overflow-hidden"
+      aria-hidden="true"
+      data-nav-state={DETAIL_PATHS.has(pathname) ? 'detail' : 'home'}
+    >
       <div className="absolute inset-0 bg-theme-50" />
 
       <div

@@ -4,15 +4,11 @@ import { RESUME_DATA } from '@/data/resume-data'
 export default function AboutPage() {
   return (
     <div id="page">
-      <div className="mx-auto w-full max-w-4xl px-8 py-16">
+      <div className="mx-auto w-full max-w-4xl px-6 pt-4 pb-16 sm:px-8 md:py-16">
         {/* Sticky Back Button */}
         <StickyBackButton />
         {/* Page Title */}
-        <h1 className="mb-8 font-extrabold text-4xl text-theme-950 sm:text-5xl md:text-6xl">
-          <span className="animate-shine bg-linear-to-r from-35% from-theme-500 via-theme-300 to-65% to-theme-500 bg-clip-text fill-mode-forwards text-transparent">
-            ABOUT
-          </span>
-        </h1>
+        <h1 className="mb-6 font-bold text-2xl text-theme-800 tracking-tight sm:text-3xl">ABOUT</h1>
 
         {/* Bio Content */}
         <div className="space-y-6 text-lg text-theme-700 leading-relaxed">

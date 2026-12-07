@@ -149,17 +149,12 @@ function CompanyGroupCard({ group }: { group: WorkGroup }) {
 export default function CVPage() {
   return (
     <div id="page">
-      <div className="mx-auto w-full max-w-4xl px-4 py-16 sm:px-8">
+      <div className="mx-auto w-full max-w-4xl px-6 pt-4 pb-16 sm:px-8 md:py-16">
         <StickyBackButton />
         <section className="space-y-8 print:space-y-6" id="to-pdf">
           {/* Page Title */}
-          <h1 className="mb-8 font-extrabold text-4xl text-theme-950 sm:text-5xl md:text-6xl">
-            <span
-              className="animate-shine bg-linear-to-r from-35% from-theme-500 via-theme-300 to-65% to-theme-500 bg-clip-text fill-mode-forwards text-transparent"
-              id="print-ignore"
-            >
-              EXPERIENCE
-            </span>
+          <h1 className="mb-6 font-bold text-2xl text-theme-800 tracking-tight sm:text-3xl">
+            EXPERIENCE
           </h1>
 
           {/* Header Info */}
@@ -236,7 +231,9 @@ export default function CVPage() {
           </section>
           <section className="print-force-new-page flex min-h-0 scroll-mb-16 flex-col gap-y-4">
             <h2 className="font-bold text-2xl text-theme-800">Projects</h2>
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 print:grid-cols-3 print:gap-2">
+            {/* Container-query columns: the reading pane is half the viewport, so
+                viewport breakpoints crammed three cards into ~180px each. */}
+            <div className="grid grid-cols-1 gap-3 @md:grid-cols-2 @3xl:grid-cols-3 print:gap-2 print:grid-cols-3">
               {RESUME_DATA.projects.map((project) => (
                 <Card
                   key={project.title}

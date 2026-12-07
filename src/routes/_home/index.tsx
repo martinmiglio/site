@@ -13,5 +13,6 @@ export const Route = createFileRoute('/_home/')({
 })
 
 function RouteComponent() {
-  return null // SheetPage is closed on index
+  // The landing page is the nav column; the empty right pane lets the capsules show.
+  return null
 }

@@ -238,6 +238,41 @@
   }
 }
 
+/* Reading pane: fade up as the capsules clear (the sweep runs ~330ms), fade out
+   before the route changes back home. */
+@keyframes routeContentIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.route-content {
+  animation: routeContentIn 190ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+}
+
+/* Small screens swap whole pages and never show the capsules, so the content
+   lands right away instead of waiting on a sweep that is not happening. */
+@media (max-width: 767px) {
+  .route-content {
+    animation-duration: 140ms;
+    animation-delay: 0ms;
+  }
+}
+
+.route-content[data-leaving='true'] {
+  animation: none;
+  opacity: 0;
+  transform: translate3d(0, -4px, 0);
+  transition:
+    opacity 140ms ease-in,
+    transform 140ms ease-in;
+}
+
 /* CapsulesBackground spring is sampled from a prior JS integrator with
    stiffness 161, damping 20.5, ζ≈0.81 — a tiny overshoot is expected. */
 @property --pointer-x {
@@ -292,6 +327,11 @@
   --gap-scale: 0.65;
   --capsules-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --capsules-spring-duration: 650ms;
+  --capsules-exit-duration: 330ms;
+  --capsules-return-duration: 220ms;
+  --capsules-exit-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --capsules-stagger: 26ms;
+  /* The stage itself never moves: the columns carry the exit so their stagger reads. */
   transition:
     --pointer-x var(--capsules-spring-duration) var(--capsules-spring),
     --pointer-y var(--capsules-spring-duration) var(--capsules-spring),
@@ -308,6 +348,9 @@
   position: relative;
   height: 100%;
   flex: 1;
+  transition:
+    transform var(--capsules-return-duration) var(--capsules-exit-ease),
+    opacity var(--capsules-return-duration) ease-in;
   --column-index: var(--column-index-desktop);
   /* abs(column-center - cursor-column), via the max(x, -x) idiom. */
   --cursor-column-distance: max(
@@ -369,6 +412,7 @@
 .capsules-wash {
   position: absolute;
   inset: 0;
+  transition: opacity var(--capsules-return-duration) var(--capsules-exit-ease);
 }
 
 .capsules-wash--desktop {
@@ -389,6 +433,51 @@
     rgb(from var(--theme-50) r g b / 0.3) 55%,
     transparent 70%
   );
+}
+
+/* Reading routes: the capsules sweep off to the right so the content lands on a
+   clean page. Each column travels just far enough to clear the right edge (the
+   stage starts at 40vw, so later columns need less), which keeps the pills on
+   screen for the whole move instead of blinking away. The per-column delay
+   gives the sweep a readable ripple; both the delay and the longer duration
+   apply on the way out only — coming home, the columns snap back together
+   behind the reading pane's exit fade. */
+[data-nav-state='detail'] .capsules-col {
+  --capsules-exit-travel: max(
+    8vw,
+    calc(64vw - var(--column-index-desktop) * (76vw / var(--visible-column-count)))
+  );
+  transform: translate3d(var(--capsules-exit-travel), 0, 0);
+  opacity: 0;
+  transition-duration: var(--capsules-exit-duration);
+  transition-delay: calc(var(--column-index-desktop) * var(--capsules-stagger));
+}
+
+[data-nav-state='detail'] .capsules-wash {
+  opacity: 0;
+  /* Ease in: the wash keeps masking the left of the stage while the pills slide
+     out, then thins out as the sweep finishes. */
+  transition-duration: var(--capsules-exit-duration);
+  transition-timing-function: ease-in;
+}
+
+/* Small screens swap whole pages instead of panes: no capsules behind content. */
+@media (max-width: 767px) {
+  [data-nav-state='detail'] .capsules-stage,
+  [data-nav-state='detail'] .capsules-wash {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .route-content,
+  .route-content[data-leaving='true'],
+  .capsules-stage,
+  .capsules-col,
+  .capsules-wash {
+    animation: none;
+    transition: none;
+  }
 }
 
 .pebble {
