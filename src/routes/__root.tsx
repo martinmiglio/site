@@ -86,14 +86,6 @@ export const Route = createRootRoute({
         href: 'https://analytics.martinmiglio.dev'
       },
       { rel: 'stylesheet', href: appCss }
-    ],
-    scripts: [
-      {
-        async: true,
-        src: 'https://analytics.martinmiglio.dev/script.js',
-        'data-website-id': '6b71e8bb-208f-4cce-a1a7-10802153c6cc',
-        'data-domains': 'vue.martinmiglio.dev,martinmiglio.dev'
-      }
     ]
   }),
   component: RootComponent,
@@ -113,6 +105,12 @@ function RootDocument({ children }: Readonly<{ children: ReactNode }>) {
     <html lang="en">
       <head>
         <HeadContent />
+        <script
+          async
+          src="https://analytics.martinmiglio.dev/script.js"
+          data-website-id="6b71e8bb-208f-4cce-a1a7-10802153c6cc"
+          data-domains="vue.martinmiglio.dev,martinmiglio.dev"
+        />
       </head>
       <body className="bg-theme-50 font-sans antialiased">
         <CapsulesBackground />
