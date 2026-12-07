@@ -11,7 +11,18 @@ export default defineConfig({
       customViteReactPlugin: true,
       // Explicit indexable pages: keep non-page files (e.g. /resume.pdf) out of
       // the prerender output, the sitemap, and therefore search results.
-      pages: [{ path: '/' }, { path: '/about' }, { path: '/cv' }],
+      pages: [
+        { path: '/' },
+        { path: '/about' },
+        { path: '/cv' },
+        // Served by Cloudflare's `404-page` asset handling for unmatched paths;
+        // prerendered to /404.html so it stays out of the sitemap and routes.
+        {
+          path: '/404',
+          prerender: { enabled: true, outputPath: '/404.html' },
+          sitemap: { exclude: true }
+        }
+      ],
       prerender: {
         enabled: true,
         autoSubfolderIndex: true,

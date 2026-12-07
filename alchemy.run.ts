@@ -82,8 +82,13 @@ export default Alchemy.Stack(
       ''
     ].join('\n')
 
-    const site = yield* Cloudflare.Website.Vite('Website', {
+    // Fully prerendered output: `vite build` writes static files to
+    // dist/client, so the deploy needs no Worker script — Cloudflare's asset
+    // layer serves every request, including the prerendered /404.html.
+    const site = yield* Cloudflare.Website.StaticSite('Website', {
       name: isProduction ? 'martin-site' : `martin-site-${stage}`,
+      command: 'bun run build',
+      outdir: 'dist/client',
       compatibility: {
         date: '2026-12-06',
         flags: ['nodejs_compat']
@@ -91,9 +96,10 @@ export default Alchemy.Stack(
       workersDev: true,
       assets: {
         htmlHandling: 'drop-trailing-slash',
+        notFoundHandling: '404-page',
         headers: assetHeaders
       },
-      dev: { port: 3000 },
+      dev: { command: 'bun run dev' },
       ...domain
     }).pipe(RemovalPolicy.protect(isProduction))
 

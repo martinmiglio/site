@@ -9,11 +9,17 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as R404RouteImport } from './routes/404'
 import { Route as HomeRouteRouteImport } from './routes/_home/route'
 import { Route as HomeIndexRouteImport } from './routes/_home/index'
 import { Route as HomeCvRouteImport } from './routes/_home/cv'
 import { Route as HomeAboutRouteImport } from './routes/_home/about'
 
+const R404Route = R404RouteImport.update({
+  id: '/404',
+  path: '/404',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const HomeRouteRoute = HomeRouteRouteImport.update({
   id: '/_home',
   getParentRoute: () => rootRouteImport,
@@ -35,11 +41,13 @@ const HomeAboutRoute = HomeAboutRouteImport.update({
 } as any)
 
 export interface FileRoutesByFullPath {
+  '/404': typeof R404Route
   '/about': typeof HomeAboutRoute
   '/cv': typeof HomeCvRoute
   '/': typeof HomeIndexRoute
 }
 export interface FileRoutesByTo {
+  '/404': typeof R404Route
   '/about': typeof HomeAboutRoute
   '/cv': typeof HomeCvRoute
   '/': typeof HomeIndexRoute
@@ -47,24 +55,33 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_home': typeof HomeRouteRouteWithChildren
+  '/404': typeof R404Route
   '/_home/about': typeof HomeAboutRoute
   '/_home/cv': typeof HomeCvRoute
   '/_home/': typeof HomeIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/about' | '/cv' | '/'
+  fullPaths: '/404' | '/about' | '/cv' | '/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/about' | '/cv' | '/'
-  id: '__root__' | '/_home' | '/_home/about' | '/_home/cv' | '/_home/'
+  to: '/404' | '/about' | '/cv' | '/'
+  id: '__root__' | '/_home' | '/404' | '/_home/about' | '/_home/cv' | '/_home/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   HomeRouteRoute: typeof HomeRouteRouteWithChildren
+  R404Route: typeof R404Route
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/404': {
+      id: '/404'
+      path: '/404'
+      fullPath: '/404'
+      preLoaderRoute: typeof R404RouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_home': {
       id: '/_home'
       path: ''
@@ -114,6 +131,7 @@ const HomeRouteRouteWithChildren = HomeRouteRoute._addFileChildren(
 
 const rootRouteChildren: RootRouteChildren = {
   HomeRouteRoute: HomeRouteRouteWithChildren,
+  R404Route: R404Route,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
