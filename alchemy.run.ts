@@ -75,9 +75,27 @@ export default Alchemy.Stack(
 
     // Content-hashed build output can be cached forever; stable URLs
     // (/resume.pdf, /opengraph.png, HTML, sitemap.xml) keep default caching.
+    //
+    // The Markdown mirrors are generated at build time (see
+    // src/lib/markdown/vite-plugin.ts). `.md` gets a short cache so edits and
+    // llms.txt regenerations propagate; each page advertises its mirror via
+    // `Link: rel="alternate"`.
     const assetHeaders = [
       '/assets/*',
       '  Cache-Control: public, max-age=31536000, immutable',
+      '/*.md',
+      '  Content-Type: text/markdown; charset=utf-8',
+      '  Cache-Control: public, max-age=300',
+      '/llms.txt',
+      '  Content-Type: text/plain; charset=utf-8',
+      '/llms-full.txt',
+      '  Content-Type: text/plain; charset=utf-8',
+      '/',
+      '  Link: </index.md>; rel="alternate"; type="text/markdown"',
+      '/about',
+      '  Link: </about.md>; rel="alternate"; type="text/markdown"',
+      '/cv',
+      '  Link: </cv.md>; rel="alternate"; type="text/markdown"',
       ...(isProduction ? [] : ['', '/*', '  X-Robots-Tag: noindex']),
       ''
     ].join('\n')
