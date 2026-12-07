@@ -1,5 +1,4 @@
-import { faExternalLink, faGlobe } from '@fortawesome/free-solid-svg-icons'
-import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
+import { ExternalLink, Globe } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { StickyBackButton } from '@/components/ui/sticky-back-button'
@@ -174,7 +173,7 @@ export default function CVPage() {
               target="_blank"
               data-umami-event="CV Personal Website Link Clicked"
             >
-              <FontAwesomeIcon icon={faExternalLink} className="h-4 w-4" />
+              <ExternalLink className="h-4 w-4" />
               martinmiglio.dev
             </a>
             <p className="items-center text-theme-600" id="print-ignore">
@@ -184,7 +183,7 @@ export default function CVPage() {
                 target="_blank"
                 data-umami-event="CV Location Link Clicked"
               >
-                <FontAwesomeIcon icon={faGlobe} className="h-4 w-4" />
+                <Globe className="h-4 w-4" />
                 {RESUME_DATA.location}
               </a>
             </p>
