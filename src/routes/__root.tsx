@@ -105,8 +105,6 @@ function RootDocument({ children }: Readonly<{ children: ReactNode }>) {
     <html lang="en">
       <head>
         <HeadContent />
-        {/* Rendered here, not via head().scripts: React 19 hoists the SSR'd async script
-            while TanStack's Script renders a bare client placeholder, which fails hydration. */}
         <script
           async
           src="https://analytics.martinmiglio.dev/script.js"
