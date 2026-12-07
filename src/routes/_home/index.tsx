@@ -5,5 +5,5 @@ export const Route = createFileRoute('/_home/')({
 })
 
 function RouteComponent() {
-  return null // SheetPage is closed on index
+  return null // The layout owns the home view; this route only marks the index.
 }

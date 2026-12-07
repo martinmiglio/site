@@ -1,10 +1,11 @@
+import { Link } from '@tanstack/react-router'
 import { ArrowLeft } from 'lucide-react'
-import { SheetClose } from '@/components/ui/sheet'
 
 export function StickyBackButton() {
   return (
-    <div className="sticky top-0 z-20 -mx-8 -mt-10 mb-8 flex h-14 items-center px-5">
-      <SheetClose
+    <div className="sticky top-0 z-20 -mt-8 mb-8 flex h-14 items-center md:hidden">
+      <Link
+        to="/"
         data-umami-event="Back to Home Clicked"
         aria-label="Back to Home"
         className="pebble group flex h-12 w-12 items-center overflow-hidden rounded-full pr-4 pl-[14px] font-semibold text-[12px] text-theme-800 uppercase tracking-[0.22em] outline-none transition-[width,transform] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] hover:w-36 focus-visible:w-36 active:scale-[0.96]"
@@ -16,7 +17,7 @@ export function StickyBackButton() {
         <span className="ml-4 whitespace-nowrap opacity-0 transition-opacity duration-300 delay-100 group-hover:opacity-100 group-focus-visible:opacity-100">
           Home
         </span>
-      </SheetClose>
+      </Link>
     </div>
   )
 }

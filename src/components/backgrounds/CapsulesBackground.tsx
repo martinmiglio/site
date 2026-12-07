@@ -1,4 +1,5 @@
 import type React from 'react'
+import { cn } from '@/lib/utils'
 
 type Tone = 'light' | 'mid' | 'deep' | 'accent'
 type Column = {
@@ -115,9 +116,15 @@ const attachStage = (stage: HTMLDivElement | null) => {
   }
 }
 
-export default function CapsulesBackground() {
+export default function CapsulesBackground({ className }: { className?: string }) {
   return (
-    <div className="-z-50 pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
+    <div
+      className={cn(
+        '-z-50 pointer-events-none fixed inset-0 overflow-hidden transition-opacity duration-[180ms] ease-out motion-reduce:transition-none',
+        className
+      )}
+      aria-hidden="true"
+    >
       <div className="absolute inset-0 bg-theme-50" />
 
       <div

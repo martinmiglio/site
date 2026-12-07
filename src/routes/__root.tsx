@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 
-import { createRootRoute, HeadContent, Outlet, Scripts } from '@tanstack/react-router'
+import { createRootRoute, HeadContent, Outlet, Scripts, useLocation } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import appCss from '@/assets/index.css?url'
 import CapsulesBackground from '@/components/backgrounds/CapsulesBackground'
@@ -105,21 +105,27 @@ export const Route = createRootRoute({
 })
 
 function RootComponent() {
+  const { pathname } = useLocation()
+  const isReading = pathname === '/about' || pathname === '/cv'
+
   return (
-    <RootDocument>
+    <RootDocument isReading={isReading}>
       <Outlet />
     </RootDocument>
   )
 }
 
-function RootDocument({ children }: Readonly<{ children: ReactNode }>) {
+function RootDocument({
+  children,
+  isReading
+}: Readonly<{ children: ReactNode; isReading: boolean }>) {
   return (
     <html lang="en">
       <head>
         <HeadContent />
       </head>
       <body className="bg-theme-50 font-sans antialiased">
-        <CapsulesBackground />
+        <CapsulesBackground className={isReading ? 'max-md:hidden md:opacity-0' : 'opacity-100'} />
         {children}
         <Scripts />
       </body>
