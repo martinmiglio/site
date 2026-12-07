@@ -62,7 +62,7 @@ export default Alchemy.Stack(
 
     const domain = allowCustomDomains
       ? Option.match(websiteDomain, {
-          onNone: () => ({}),
+          onNone: () => ({ domain: null }),
           onSome: (name) => ({
             domain: {
               name,
@@ -71,7 +71,7 @@ export default Alchemy.Stack(
             }
           })
         })
-      : {}
+      : { domain: null }
 
     // Content-hashed build output can be cached forever; stable URLs
     // (/resume.pdf, /opengraph.png, HTML, sitemap.xml) keep default caching.
