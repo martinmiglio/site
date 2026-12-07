@@ -21,7 +21,7 @@ export default function HomePage() {
             preload="render"
             startTransition
             viewTransition
-            className="w-fit transform text-left font-bold text-2xl text-theme-700 transition-colors duration-200 hover:scale-105 hover:text-theme-500"
+            className="w-fit text-left font-bold text-2xl text-theme-700 transition-colors duration-200 hover:text-theme-500"
             data-umami-event="Home Bio Link Clicked"
           >
             ABOUT
@@ -31,7 +31,7 @@ export default function HomePage() {
             preload="render"
             startTransition
             viewTransition
-            className="w-fit transform text-left font-bold text-2xl text-theme-700 transition-colors duration-200 hover:scale-105 hover:text-theme-500"
+            className="w-fit text-left font-bold text-2xl text-theme-700 transition-colors duration-200 hover:text-theme-500"
             data-umami-event="Home CV Link Clicked"
           >
             EXPERIENCE
@@ -39,16 +39,12 @@ export default function HomePage() {
           <a
             href="https://github.com/martinmiglio"
             target="_blank"
-            className="group inline-flex w-fit transform items-center gap-1 font-bold text-2xl text-theme-700 transition-colors duration-200 hover:scale-105 hover:text-theme-500"
+            className="inline-flex w-fit items-center gap-1 font-bold text-2xl text-theme-700 transition-colors duration-200 hover:text-theme-500"
             data-umami-event="Home Projects Link Clicked"
             rel="noopener"
           >
             PROJECTS
-            <ArrowUpRight
-              aria-hidden="true"
-              strokeWidth={2.5}
-              className="h-6 w-6 shrink-0 transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
-            />
+            <ArrowUpRight aria-hidden="true" strokeWidth={2.5} className="h-6 w-6 shrink-0" />
           </a>
           <ContactMenu />
         </nav>

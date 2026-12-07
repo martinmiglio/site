@@ -18,7 +18,7 @@ export default function ContactMenu() {
       <CollapsibleTrigger asChild>
         <button
           type="button"
-          className="w-fit transform font-bold text-2xl text-theme-700 transition-colors duration-200 hover:scale-105 hover:text-theme-500"
+          className="w-fit font-bold text-2xl text-theme-700 transition-colors duration-200 hover:text-theme-500"
           data-umami-event="Home Contact Menu Toggled"
         >
           CONTACT
