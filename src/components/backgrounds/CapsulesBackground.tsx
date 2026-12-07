@@ -127,10 +127,11 @@ export default function CapsulesBackground() {
   return (
     <div
       // On a reading route the layer lifts above the (right-half) pane so the
-      // pills part over the text as it fades in. The clip keeps the left nav
-      // untouched; the washed-out base is the body background already.
+      // pills part over the text as it fades in. `[data-nav-state='detail']`
+      // feathers its left edge (index.css) so no capsule ever crosses the nav;
+      // the washed-out base is the body background already.
       className={`pointer-events-none fixed inset-0 overflow-hidden ${
-        isDetail ? '-z-50 md:z-20 md:[clip-path:inset(0_0_0_50%)]' : '-z-50'
+        isDetail ? '-z-50 md:z-20' : '-z-50'
       }`}
       aria-hidden="true"
       data-nav-state={isDetail ? 'detail' : 'home'}

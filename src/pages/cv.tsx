@@ -149,11 +149,13 @@ function CompanyGroupCard({ group }: { group: WorkGroup }) {
 export default function CVPage() {
   return (
     <div id="page">
-      <div className="mx-auto w-full max-w-4xl px-6 pt-4 pb-16 sm:px-8 md:py-16">
+      {/* Matches the About pane's optical top (see about.tsx) and keeps the
+          right gutter clear of the scrollbar and the download pill. */}
+      <div className="mx-auto w-full max-w-4xl px-6 pt-4 pb-16 sm:px-8 md:pt-18 md:pr-12 md:pb-16">
         <StickyBackButton />
         <section className="space-y-8 print:space-y-6" id="to-pdf">
           {/* Page Title */}
-          <h1 className="mb-6 font-bold text-2xl text-theme-800 tracking-tight sm:text-3xl md:sr-only">
+          <h1 className="font-bold text-2xl text-theme-800 tracking-tight max-md:mb-6 sm:text-3xl md:sr-only">
             EXPERIENCE
           </h1>
 

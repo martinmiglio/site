@@ -4,11 +4,13 @@ import { RESUME_DATA } from '@/data/resume-data'
 export default function AboutPage() {
   return (
     <div id="page">
-      <div className="mx-auto w-full max-w-4xl px-6 pt-4 pb-16 sm:px-8 md:py-16">
+      {/* The 72px wordmark's cap sits 12px below its box, so the pane starts at
+          72px (pt-18) to put the first line's cap on the same optical top. */}
+      <div className="mx-auto w-full max-w-4xl px-6 pt-4 pb-16 sm:px-8 md:pt-18 md:pr-12 md:pb-16">
         {/* Sticky Back Button */}
         <StickyBackButton />
         {/* Page Title */}
-        <h1 className="mb-6 font-bold text-2xl text-theme-800 tracking-tight sm:text-3xl md:sr-only">
+        <h1 className="font-bold text-2xl text-theme-800 tracking-tight max-md:mb-6 sm:text-3xl md:sr-only">
           ABOUT
         </h1>
 
