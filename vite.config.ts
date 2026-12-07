@@ -9,11 +9,13 @@ export default defineConfig({
     resumePdfPlugin(),
     tanstackStart({
       customViteReactPlugin: true,
+      // Explicit indexable pages: keep non-page files (e.g. /resume.pdf) out of
+      // the prerender output, the sitemap, and therefore search results.
+      pages: [{ path: '/' }, { path: '/about' }, { path: '/cv' }],
       prerender: {
         enabled: true,
         autoSubfolderIndex: true,
-        crawlLinks: true,
-        filter: (page) => !/\.(pdf|png|jpg|jpeg|svg|ico|webp)$/i.test(page.path)
+        crawlLinks: false
       },
       sitemap: {
         enabled: true,
