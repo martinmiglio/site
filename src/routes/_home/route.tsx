@@ -99,10 +99,16 @@ function RouteComponent() {
           tabIndex={-1}
           className="h-full outline-none [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-theme-300 [&::-webkit-scrollbar-track]:bg-transparent md:h-full md:overflow-y-auto"
         >
-          <div key={pathname} className="route-content min-h-full" data-leaving={leaving}>
-            <Suspense fallback={null}>
-              <Outlet />
-            </Suspense>
+          <div
+            key={pathname}
+            className="route-content min-h-full md:flex md:flex-col"
+            data-leaving={leaving}
+          >
+            <div className="md:my-auto">
+              <Suspense fallback={null}>
+                <Outlet />
+              </Suspense>
+            </div>
           </div>
         </main>
       </div>
