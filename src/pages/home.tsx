@@ -1,4 +1,5 @@
 import { Link } from '@tanstack/react-router'
+import { ArrowUpRight } from 'lucide-react'
 import ContactMenu from '@/components/ContactMenu'
 
 export default function HomePage() {
@@ -38,11 +39,16 @@ export default function HomePage() {
           <a
             href="https://github.com/martinmiglio"
             target="_blank"
-            className="w-fit transform font-bold text-2xl text-theme-700 transition-colors duration-200 hover:scale-105 hover:text-theme-500"
-            data-umami-event="Home GitHub Link Clicked"
+            className="group inline-flex w-fit transform items-center gap-1 font-bold text-2xl text-theme-700 transition-colors duration-200 hover:scale-105 hover:text-theme-500"
+            data-umami-event="Home Projects Link Clicked"
             rel="noopener"
           >
-            GITHUB
+            PROJECTS
+            <ArrowUpRight
+              aria-hidden="true"
+              strokeWidth={2.5}
+              className="h-6 w-6 shrink-0 transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
+            />
           </a>
           <ContactMenu />
         </nav>
