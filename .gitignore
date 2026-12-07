@@ -440,4 +440,11 @@ count.txt
 # build-time generated resume PDF (vite plugin writes here)
 /public/resume.pdf
 
+# build-time generated Markdown mirrors + llms.txt (vite plugin writes here)
+/public/index.md
+/public/about.md
+/public/cv.md
+/public/llms.txt
+/public/llms-full.txt
+
 .wrangler

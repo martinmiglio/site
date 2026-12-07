@@ -3,10 +3,12 @@ import { tanstackStart } from '@tanstack/react-start/plugin/vite'
 import viteReact from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { resumePdfPlugin } from './resume/vite-plugin'
+import { staticMarkdownPlugin } from './src/lib/markdown/vite-plugin'
 
 export default defineConfig({
   plugins: [
     resumePdfPlugin(),
+    staticMarkdownPlugin(),
     tanstackStart({
       customViteReactPlugin: true,
       // Explicit indexable pages: keep non-page files (e.g. /resume.pdf) out of
