@@ -10,7 +10,7 @@ import {
   groupSpan,
   type WorkGroup
 } from '../src/data/resume-groups'
-import { CONTACT } from '../src/data/social-bar'
+import { CONTACT } from '../src/data/contact'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_OUT = resolve(__dirname, 'cv.yaml')

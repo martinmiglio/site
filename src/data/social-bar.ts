@@ -1,24 +1,23 @@
+import { Mail } from 'lucide-react'
+import type { ComponentType, SVGProps } from 'react'
 import {
-  faBluesky,
-  faGithub,
-  faInstagram,
-  faLinkedinIn,
-  type IconDefinition
-} from '@fortawesome/free-brands-svg-icons'
-import { faEnvelope } from '@fortawesome/free-solid-svg-icons'
+  BlueskyIcon,
+  GithubIcon,
+  InstagramIcon,
+  LinkedinIcon
+} from '@/components/icons/brand-icons'
+import { CONTACT } from '@/data/contact'
 
-export const CONTACT = {
-  email: 'contact@martinmiglio.dev',
-  github: 'martinmiglio',
-  linkedin: 'martinmiglio',
-  instagram: 'migliosights',
-  bluesky: 'martinmiglio.dev'
-} as const
+type IconComponent = ComponentType<SVGProps<SVGSVGElement>>
 
-export const socialBarData: { name: string; link: string; icon: IconDefinition }[] = [
-  { name: 'Github', link: `https://github.com/${CONTACT.github}`, icon: faGithub },
-  { name: 'Email', link: `mailto:${CONTACT.email}`, icon: faEnvelope },
-  { name: 'LinkedIn', link: `https://www.linkedin.com/in/${CONTACT.linkedin}`, icon: faLinkedinIn },
-  { name: 'Instagram', link: `https://www.instagram.com/${CONTACT.instagram}`, icon: faInstagram },
-  { name: 'Bluesky', link: `https://bsky.app/profile/${CONTACT.bluesky}/`, icon: faBluesky }
+export const socialBarData: { name: string; link: string; icon: IconComponent }[] = [
+  { name: 'Github', link: `https://github.com/${CONTACT.github}`, icon: GithubIcon },
+  { name: 'Email', link: `mailto:${CONTACT.email}`, icon: Mail },
+  { name: 'LinkedIn', link: `https://www.linkedin.com/in/${CONTACT.linkedin}`, icon: LinkedinIcon },
+  {
+    name: 'Instagram',
+    link: `https://www.instagram.com/${CONTACT.instagram}`,
+    icon: InstagramIcon
+  },
+  { name: 'Bluesky', link: `https://bsky.app/profile/${CONTACT.bluesky}/`, icon: BlueskyIcon }
 ]

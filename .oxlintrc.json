@@ -12,7 +12,6 @@
     "**/dist",
     "**/node_modules",
     "**/src/routeTree.gen.ts",
-    "**/src/lib/pdf/fonts/*.ts",
     "**/.output",
     "**/.tanstack",
     "**/.nitro"
