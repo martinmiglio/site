@@ -73,6 +73,15 @@ export default Alchemy.Stack(
         })
       : {}
 
+    // Content-hashed build output can be cached forever; stable URLs
+    // (/resume.pdf, /opengraph.png, HTML, sitemap.xml) keep default caching.
+    const assetHeaders = [
+      '/assets/*',
+      '  Cache-Control: public, max-age=31536000, immutable',
+      ...(isProduction ? [] : ['', '/*', '  X-Robots-Tag: noindex']),
+      ''
+    ].join('\n')
+
     const site = yield* Cloudflare.Website.Vite('Website', {
       name: isProduction ? 'martin-site' : `martin-site-${stage}`,
       compatibility: {
@@ -82,7 +91,7 @@ export default Alchemy.Stack(
       workersDev: true,
       assets: {
         htmlHandling: 'drop-trailing-slash',
-        ...(isProduction ? {} : { headers: '/*\n  X-Robots-Tag: noindex\n' })
+        headers: assetHeaders
       },
       dev: { port: 3000 },
       ...domain

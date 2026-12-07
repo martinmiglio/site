@@ -78,10 +78,6 @@ export const Route = createRootRoute({
     ],
     links: [
       {
-        rel: 'canonical',
-        href: 'https://martinmiglio.dev'
-      },
-      {
         rel: 'icon',
         href: '/favicon.ico?v1'
       },
