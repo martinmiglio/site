@@ -12,8 +12,8 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as R404RouteImport } from './routes/404'
 import { Route as HomeRouteRouteImport } from './routes/_home/route'
 import { Route as HomeIndexRouteImport } from './routes/_home/index'
-import { Route as HomeCvRouteImport } from './routes/_home/cv'
 import { Route as HomeAboutRouteImport } from './routes/_home/about'
+import { Route as HomeCvRouteImport } from './routes/_home/cv'
 
 const R404Route = R404RouteImport.update({
   id: '/404',
@@ -29,22 +29,22 @@ const HomeIndexRoute = HomeIndexRouteImport.update({
   path: '/',
   getParentRoute: () => HomeRouteRoute,
 } as any)
-const HomeCvRoute = HomeCvRouteImport.update({
-  id: '/cv',
-  path: '/cv',
-  getParentRoute: () => HomeRouteRoute,
-} as any)
 const HomeAboutRoute = HomeAboutRouteImport.update({
   id: '/about',
   path: '/about',
   getParentRoute: () => HomeRouteRoute,
 } as any)
+const HomeCvRoute = HomeCvRouteImport.update({
+  id: '/cv',
+  path: '/cv',
+  getParentRoute: () => HomeRouteRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
+  '/': typeof HomeIndexRoute
   '/404': typeof R404Route
   '/about': typeof HomeAboutRoute
   '/cv': typeof HomeCvRoute
-  '/': typeof HomeIndexRoute
 }
 export interface FileRoutesByTo {
   '/404': typeof R404Route
@@ -62,7 +62,7 @@ export interface FileRoutesById {
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/404' | '/about' | '/cv' | '/'
+  fullPaths: '/' | '/404' | '/about' | '/cv'
   fileRoutesByTo: FileRoutesByTo
   to: '/404' | '/about' | '/cv' | '/'
   id: '__root__' | '/_home' | '/404' | '/_home/about' | '/_home/cv' | '/_home/'
@@ -85,7 +85,7 @@ declare module '@tanstack/react-router' {
     '/_home': {
       id: '/_home'
       path: ''
-      fullPath: ''
+      fullPath: '/'
       preLoaderRoute: typeof HomeRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
@@ -96,18 +96,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof HomeIndexRouteImport
       parentRoute: typeof HomeRouteRoute
     }
-    '/_home/cv': {
-      id: '/_home/cv'
-      path: '/cv'
-      fullPath: '/cv'
-      preLoaderRoute: typeof HomeCvRouteImport
-      parentRoute: typeof HomeRouteRoute
-    }
     '/_home/about': {
       id: '/_home/about'
       path: '/about'
       fullPath: '/about'
       preLoaderRoute: typeof HomeAboutRouteImport
+      parentRoute: typeof HomeRouteRoute
+    }
+    '/_home/cv': {
+      id: '/_home/cv'
+      path: '/cv'
+      fullPath: '/cv'
+      preLoaderRoute: typeof HomeCvRouteImport
       parentRoute: typeof HomeRouteRoute
     }
   }
