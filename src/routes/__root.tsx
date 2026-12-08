@@ -4,6 +4,7 @@ import { createRootRoute, HeadContent, Outlet, Scripts, useMatches } from '@tans
 import type { ReactNode } from 'react'
 import appCss from '@/assets/index.css?url'
 import CapsulesBackground from '@/components/backgrounds/CapsulesBackground'
+import { SITE_URL } from '@/lib/site'
 import NotFoundPage from '@/pages/404'
 
 export const Route = createRootRoute({
@@ -45,7 +46,7 @@ export const Route = createRootRoute({
       },
       {
         property: 'og:image',
-        content: '/opengraph.png?v1'
+        content: `${SITE_URL}/opengraph.png?v2`
       },
       {
         property: 'og:image:width',
@@ -73,7 +74,7 @@ export const Route = createRootRoute({
       },
       {
         name: 'twitter:image',
-        content: '/opengraph.png?v1'
+        content: `${SITE_URL}/opengraph.png?v2`
       }
     ],
     links: [

@@ -1,8 +1,9 @@
+import { SITE_URL } from './site'
+
 /**
  * Per-page SEO tags. TanStack Router merges `head` results from the root down,
  * so route-level values override the sitewide defaults in `__root.tsx`.
  */
-const SITE_URL = 'https://martinmiglio.dev'
 const SITE_NAME = 'Martin Miglio'
 
 type PageSeoOptions = {

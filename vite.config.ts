@@ -5,6 +5,11 @@ import { defineConfig } from 'vite'
 import { resumePdfPlugin } from './resume/vite-plugin'
 import { staticMarkdownPlugin } from './src/lib/markdown/vite-plugin'
 
+const siteUrl = (process.env.VITE_SITE_URL?.trim() || 'https://martinmiglio.dev').replace(
+  /\/+$/,
+  ''
+)
+
 export default defineConfig({
   plugins: [
     resumePdfPlugin(),
@@ -32,7 +37,7 @@ export default defineConfig({
       },
       sitemap: {
         enabled: true,
-        host: 'https://martinmiglio.dev'
+        host: siteUrl
       }
     }),
     tailwindcss(),
