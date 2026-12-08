@@ -1,21 +1,20 @@
 import { useLocation, useNavigate, useRouter } from '@tanstack/react-router'
 import { type ReactNode, Suspense, useCallback, useEffect, useEffectEvent, useState } from 'react'
-import HomePage, { WORDMARK_ID } from '@/pages/home'
 
 const CONTENT_EXIT_MS = 140
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-export function ReadingPane({ children }: { children: ReactNode }) {
+export function useReadingPane(returnFocusId?: string) {
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const router = useRouter()
-  const isHome = pathname === '/'
+  const isOpen = pathname !== '/'
   const [leavingFrom, setLeavingFrom] = useState<string | null>(null)
   const leaving = leavingFrom === pathname
 
-  const goHome = useCallback(async () => {
-    if (isHome || leavingFrom !== null) return
+  const close = useCallback(async () => {
+    if (!isOpen || leavingFrom !== null) return
 
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     if (!reduceMotion) {
@@ -32,11 +31,13 @@ export function ReadingPane({ children }: { children: ReactNode }) {
       await navigate({ to: '/', replace: true })
     } catch {}
     setLeavingFrom(null)
-    requestAnimationFrame(() => document.getElementById(WORDMARK_ID)?.focus())
-  }, [isHome, leavingFrom, navigate, pathname, router])
+    if (returnFocusId) {
+      requestAnimationFrame(() => document.getElementById(returnFocusId)?.focus())
+    }
+  }, [isOpen, leavingFrom, navigate, pathname, returnFocusId, router])
 
   const onEscape = useEffectEvent(() => {
-    void goHome()
+    void close()
   })
 
   useEffect(() => {
@@ -50,29 +51,37 @@ export function ReadingPane({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
+  return { isOpen, leaving, pathname, close }
+}
+
+interface ReadingPaneProps {
+  routeKey: string
+  leaving: boolean
+  children: ReactNode
+}
+
+export function ReadingPane({ routeKey, leaving, children }: ReadingPaneProps) {
   const attachSurface = useCallback((surface: HTMLDivElement | null) => {
     if (!surface || surface.dataset.route === '/') return
     surface.closest('main')?.focus({ preventScroll: true })
   }, [])
 
   return (
-    <HomePage hideNav={!isHome} onNavigateHome={goHome}>
-      <div className="h-full md:h-dvh">
-        <main
-          tabIndex={-1}
-          className="h-full outline-none [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-theme-300 [&::-webkit-scrollbar-track]:bg-transparent md:h-full md:overflow-y-auto"
+    <div className="h-full md:h-dvh">
+      <main
+        tabIndex={-1}
+        className="h-full outline-none [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-theme-300 [&::-webkit-scrollbar-track]:bg-transparent md:h-full md:overflow-y-auto"
+      >
+        <div
+          key={routeKey}
+          ref={attachSurface}
+          data-route={routeKey}
+          data-leaving={leaving}
+          className="route-content min-h-full"
         >
-          <div
-            key={pathname}
-            ref={attachSurface}
-            data-route={pathname}
-            data-leaving={leaving}
-            className="route-content min-h-full"
-          >
-            <Suspense fallback={null}>{children}</Suspense>
-          </div>
-        </main>
-      </div>
-    </HomePage>
+          <Suspense fallback={null}>{children}</Suspense>
+        </div>
+      </main>
+    </div>
   )
 }
