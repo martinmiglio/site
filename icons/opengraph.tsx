@@ -1,57 +1,24 @@
 import fonts from './fonts'
+import {
+  BANDS,
+  CANVAS,
+  CARD_HEIGHT,
+  CARD_WIDTH,
+  COLUMNS,
+  COLUMN_GAP,
+  CROP_WIDTH,
+  CROP_X,
+  GAP_SCALE,
+  GREEN,
+  INK,
+  MUTED,
+  STAGE_HEIGHT,
+  STAGE_TOP,
+  STAGE_WIDTH,
+  TONE_STOPS,
+  type Tone
+} from './og-card'
 import type { Icon } from './types'
-
-const CANVAS = '#E8E8E8'
-const INK = '#32352C'
-const GREEN = '#00A824'
-const MUTED = '#31651F'
-
-// Capsule tones mirrored from CapsulesBackground (index.css).
-const TONE_STOPS = {
-  light: [
-    [0, '#f4f6f2'],
-    [50, '#eceee8'],
-    [100, '#e1e3dd']
-  ],
-  mid: [
-    [0, '#f4f6f2'],
-    [50, '#d5e6c5'],
-    [100, '#eceee8']
-  ],
-  deep: [
-    [0, '#bdd4a8'],
-    [45, '#37cf34'],
-    [80, '#89d471'],
-    [100, '#f4f6f2']
-  ],
-  accent: [
-    [0, '#f4f6f2'],
-    [45, '#b2e299'],
-    [70, '#37cf34'],
-    [100, '#eceee8']
-  ]
-} as const
-
-type Tone = keyof typeof TONE_STOPS
-
-// Setpoints, gaps and tones taken from the live desktop column set.
-const COLUMNS: { setpointY: number; gapSize: number; tone: Tone }[] = [
-  { setpointY: 0.28, gapSize: 0.05, tone: 'light' },
-  { setpointY: 0.62, gapSize: 0.07, tone: 'mid' },
-  { setpointY: 0.38, gapSize: 0.06, tone: 'deep' },
-  { setpointY: 0.55, gapSize: 0.08, tone: 'accent' },
-  { setpointY: 0.42, gapSize: 0.05, tone: 'light' },
-  { setpointY: 0.7, gapSize: 0.07, tone: 'mid' },
-  { setpointY: 0.33, gapSize: 0.06, tone: 'accent' }
-]
-
-// The stage bleeds past the top and bottom edges like the live background.
-const STAGE_HEIGHT = 734
-const GAP_SCALE = 0.65
-const COLUMN_GAP = 10
-// Satori's gradient patterns rasterise as a flat first stop, so the capsule
-// gradients are built from solid bands sampled off the same stops.
-const BANDS = 96
 
 const hex = (value: string) => [1, 3, 5].map((i) => Number.parseInt(value.slice(i, i + 2), 16))
 
@@ -112,8 +79,8 @@ export default {
       name: 'opengraph.png',
       fileType: 'png',
       options: {
-        width: 1200,
-        height: 630,
+        width: CARD_WIDTH,
+        height: CARD_HEIGHT,
         fonts
       }
     }
@@ -121,8 +88,8 @@ export default {
   element: (
     <div
       style={{
-        width: 1200,
-        height: 630,
+        width: CARD_WIDTH,
+        height: CARD_HEIGHT,
         display: 'flex',
         flexDirection: 'row',
         backgroundColor: CANVAS,
@@ -132,8 +99,8 @@ export default {
       {/* Copy, anchored to the same left rail as the site */}
       <div
         style={{
-          width: 680,
-          height: 630,
+          width: CROP_X,
+          height: CARD_HEIGHT,
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'center',
@@ -189,8 +156,8 @@ export default {
       {/* Capsule field, cropped by the card edge */}
       <div
         style={{
-          width: 520,
-          height: 630,
+          width: CROP_WIDTH,
+          height: CARD_HEIGHT,
           display: 'flex',
           position: 'relative',
           overflow: 'hidden'
@@ -200,8 +167,8 @@ export default {
           style={{
             position: 'absolute',
             left: 0,
-            right: -44,
-            top: -52,
+            right: CROP_WIDTH - STAGE_WIDTH,
+            top: STAGE_TOP,
             height: STAGE_HEIGHT,
             display: 'flex',
             flexDirection: 'row',
