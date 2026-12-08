@@ -1,4 +1,3 @@
-import { ExternalLink, Globe } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { StickyBackButton } from '@/components/ui/sticky-back-button'
@@ -159,36 +158,6 @@ export default function CVPage() {
             EXPERIENCE
           </h1>
 
-          {/* Header Info */}
-          <div className="mb-8">
-            <h2 className="mb-2 font-bold text-2xl text-theme-800">{RESUME_DATA.name}</h2>
-            <p className="mb-4 text-lg text-theme-700">{RESUME_DATA.about}</p>
-            {/* martinmiglio.dev */}
-            <a
-              className="pdf-only inline-flex gap-x-1.5 align-baseline leading-none transition-colors duration-200 hover:text-theme-500"
-              href={RESUME_DATA.personalWebsiteUrl}
-              target="_blank"
-              data-umami-event="CV Personal Website Link Clicked"
-            >
-              <ExternalLink className="h-4 w-4" />
-              martinmiglio.dev
-            </a>
-            <p className="items-center text-theme-600" id="print-ignore">
-              <a
-                className="inline-flex gap-x-1.5 align-baseline leading-none transition-colors duration-200 hover:text-theme-500"
-                href={RESUME_DATA.locationLink}
-                target="_blank"
-                data-umami-event="CV Location Link Clicked"
-              >
-                <Globe className="h-4 w-4" />
-                {RESUME_DATA.location}
-              </a>
-            </p>
-          </div>
-          <section className="flex min-h-0 flex-col gap-y-4">
-            <h2 className="font-bold text-2xl text-theme-800">About</h2>
-            <p className="text-lg text-theme-700 leading-relaxed">{RESUME_DATA.summary}</p>
-          </section>
           <section className="flex min-h-0 flex-col gap-y-4">
             <h2 className="font-bold text-2xl text-theme-800">Work Experience</h2>
             {WORK_GROUPS.map((group, index) =>
