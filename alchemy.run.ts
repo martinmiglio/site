@@ -73,6 +73,13 @@ export default Alchemy.Stack(
         })
       : { domain: null }
 
+    // Feed canonical and social URLs to the build. Previews on workers.dev keep
+    // the production URL because their subdomain is only known after deploy.
+    const siteUrl = Option.match(websiteDomain, {
+      onNone: () => 'https://martinmiglio.dev',
+      onSome: (name) => (allowCustomDomains ? `https://${name}` : 'https://martinmiglio.dev')
+    })
+
     // Content-hashed build output can be cached forever; stable URLs
     // (/resume.pdf, /opengraph.png, HTML, sitemap.xml) keep default caching.
     //
@@ -107,6 +114,7 @@ export default Alchemy.Stack(
       name: isProduction ? 'martin-site' : `martin-site-${stage}`,
       command: 'bun run build',
       outdir: 'dist/client',
+      env: { VITE_SITE_URL: siteUrl },
       compatibility: {
         date: '2026-12-06',
         flags: ['nodejs_compat']
