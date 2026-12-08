@@ -73,6 +73,10 @@ export const Route = createRootRoute({
         content: `${SITE_URL}/og-video.mp4?v1`
       },
       {
+        property: 'og:video:url',
+        content: `${SITE_URL}/og-video.mp4?v1`
+      },
+      {
         property: 'og:video:secure_url',
         content: `${SITE_URL}/og-video.mp4?v1`
       },
