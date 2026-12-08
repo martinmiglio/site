@@ -2,24 +2,19 @@ import { Link, useLocation } from '@tanstack/react-router'
 import { ArrowUpRight } from 'lucide-react'
 import type { MouseEvent, ReactNode } from 'react'
 import ContactMenu from '@/components/ContactMenu'
-import { cn } from '@/lib/utils'
+import { cn, isPlainClick } from '@/lib/utils'
 
 const PAGE_LINKS = [
   { to: '/about', label: 'ABOUT', event: 'Home Bio Link Clicked' },
   { to: '/cv', label: 'EXPERIENCE', event: 'Home CV Link Clicked' }
 ] as const
 
-/** Focus target when a reading pane closes. */
 export const WORDMARK_ID = 'wordmark'
 
 interface HomePageProps {
   children?: ReactNode
   hideNav?: boolean
   onNavigateHome?: () => void
-}
-
-function isPlainClick(event: MouseEvent<HTMLAnchorElement>): boolean {
-  return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
 }
 
 export default function HomePage({ children, hideNav, onNavigateHome }: HomePageProps) {
@@ -73,7 +68,7 @@ export default function HomePage({ children, hideNav, onNavigateHome }: HomePage
         </h1>
 
         {/* Navigation Links */}
-        <nav className="mb-8 flex flex-col gap-4">
+        <nav className="mb-8 flex w-fit flex-col gap-4">
           {PAGE_LINKS.map((link) => {
             const isActive = pathname === link.to
 
