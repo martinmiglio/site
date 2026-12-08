@@ -4,9 +4,8 @@ import { RESUME_DATA } from '@/data/resume-data'
 
 export default function AboutPage() {
   return (
-    <div id="page">
-      {/* The 72px wordmark's cap sits 12px below its box, so the pane starts at
-          72px (pt-18) to put the first line's cap on the same optical top. */}
+    <div>
+      {/* pt-18 lands the first line's cap level with the wordmark's. */}
       <div className="mx-auto w-full max-w-4xl px-6 pt-4 pb-16 sm:px-8 md:pt-18 md:pr-12 md:pb-16">
         <StickyBackButton />
         <section className="space-y-6">

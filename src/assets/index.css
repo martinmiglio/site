@@ -6,22 +6,6 @@
   :root {
     --radius: 0.5rem;
   }
-
-  /* Hide elements that should only appear in PDF */
-  .pdf-only {
-    display: none;
-  }
-
-  /* Show pdf-only elements when printing/exporting to PDF */
-  @media print {
-    .pdf-only {
-      display: block;
-    }
-  }
-
-  .pdf-only.print {
-    display: block;
-  }
 }
 
 @theme inline {
@@ -238,17 +222,12 @@
   }
 }
 
-/* Reading pane: fade up under the parting pills once the gap is visibly open,
-   fade out before the route changes back home. The delay is what makes the
-   pills and the text read as one motion instead of a page that pops in. */
 @keyframes routeContentIn {
   from {
     opacity: 0;
-    transform: translate3d(0, 8px, 0);
   }
   to {
     opacity: 1;
-    transform: none;
   }
 }
 
@@ -256,8 +235,6 @@
   animation: routeContentIn 240ms cubic-bezier(0.33, 1, 0.68, 1) 140ms both;
 }
 
-/* Small screens swap whole pages and never show the capsules, so the content
-   lands right away instead of waiting on a parting motion that is not happening. */
 @media (max-width: 767px) {
   .route-content {
     animation-duration: 140ms;
@@ -265,24 +242,10 @@
   }
 }
 
-@keyframes routeContentOut {
-  from {
-    opacity: 1;
-    transform: none;
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(0, -4px, 0);
-  }
-}
-
-/* The exit has to be its own animation: the filled enter animation holds the
-   computed opacity, so a plain `opacity: 0` transition never fires and the text
-   would blink out before the pills come back. */
 .route-content[data-leaving='true'] {
-  animation: routeContentOut 140ms ease-in both;
+  animation: none;
   opacity: 0;
-  transform: translate3d(0, -4px, 0);
+  transition: opacity 140ms ease-in;
 }
 
 /* CapsulesBackground spring is sampled from a prior JS integrator with
@@ -340,18 +303,12 @@
   --gap-scale: 0.65;
   --capsules-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --capsules-spring-duration: 650ms;
-  /* Opening is the deliberate half: the pills have to read as parting, so they
-     run long with a soft start (no teleport on frame one) and a long landing.
-     Closing stays shorter and lands right behind the pane's 140ms fade-out. */
   --capsules-open-duration: 520ms;
   --capsules-open-ease: cubic-bezier(0.4, 0, 0.2, 1);
   --capsules-open-stagger: 30ms;
   --capsules-close-duration: 380ms;
   --capsules-close-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  /* Just far enough to clear the pane. The old 115dvh spent the last third of
-     the curve off-screen, which is why the parting read as a vanished frame. */
-  --capsules-travel: 100dvh;
-  /* The stage itself never moves: the pills carry the exit so their stagger reads. */
+  --capsules-travel: 108dvh;
   transition:
     --pointer-x var(--capsules-spring-duration) var(--capsules-spring),
     --pointer-y var(--capsules-spring-duration) var(--capsules-spring),
@@ -414,7 +371,6 @@
     -18px -18px 30px rgba(255, 255, 255, 0.95),
     inset 6px 6px 14px rgba(255, 255, 255, 0.55),
     inset -6px -6px 14px rgba(120, 138, 120, 0.18);
-  will-change: transform;
   transition: transform var(--capsules-close-duration) var(--capsules-close-ease);
 }
 
@@ -454,12 +410,6 @@
   );
 }
 
-/* Reading routes: the pills split vertically — top halves rise off the top
-   edge, bottom halves drop off the bottom — so the pane opens from the middle
-   and the text fades in underneath. Each column trails by a hair for a readable
-   ripple. The pills stay solid while they part (no premature fade), and only
-   the compositor-only transform moves. Coming home, all pills slide back to
-   their resting gap behind the pane's exit fade. */
 @media (min-width: 768px) {
   [data-nav-state='detail'] .capsules-pill {
     transition-duration: var(--capsules-open-duration);
@@ -475,9 +425,6 @@
     transform: translate3d(0, var(--capsules-travel), 0);
   }
 
-  /* The layer rides above the pane, so feather its left edge across the split
-     line instead of slicing a pill column with a hard clip. The nav never sees
-     a capsule edge. */
   [data-nav-state='detail'] {
     mask-image: linear-gradient(to right, transparent 44%, black 52%);
   }
@@ -485,13 +432,10 @@
 
 [data-nav-state='detail'] .capsules-wash {
   opacity: 0;
-  /* Ease in: the wash keeps masking the left of the stage while the pills
-     part, then thins out as the opening settles. */
   transition-duration: var(--capsules-open-duration);
   transition-timing-function: ease-in;
 }
 
-/* Small screens swap whole pages instead of panes: no capsules behind content. */
 @media (max-width: 767px) {
   [data-nav-state='detail'] .capsules-stage,
   [data-nav-state='detail'] .capsules-wash {

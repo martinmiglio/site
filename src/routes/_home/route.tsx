@@ -1,105 +1,84 @@
-import { createFileRoute, Outlet, useLocation, useNavigate } from '@tanstack/react-router'
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  createFileRoute,
+  Outlet,
+  useLocation,
+  useNavigate,
+  useRouter
+} from '@tanstack/react-router'
+import { Suspense, useCallback, useEffect, useEffectEvent, useState } from 'react'
 import HomePage, { WORDMARK_ID } from '@/pages/home'
 
 export const Route = createFileRoute('/_home')({
   component: RouteComponent
 })
 
-/** Matches the `.route-content` exit transition in index.css. */
 const CONTENT_EXIT_MS = 140
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function RouteComponent() {
   const { pathname } = useLocation()
   const navigate = useNavigate()
+  const router = useRouter()
   const isHome = pathname === '/'
-  const paneRef = useRef<HTMLElement>(null)
-  const leavingRef = useRef(false)
-  const exitFromRef = useRef(pathname)
-  const exitTimerRef = useRef<number | null>(null)
-  const restoreFocusRef = useRef(false)
-  const [leaving, setLeaving] = useState(false)
+  const [leavingFrom, setLeavingFrom] = useState<string | null>(null)
+  const leaving = leavingFrom === pathname
 
-  // Returning home is a two-step: fade the reading pane out, then switch
-  // routes, so the capsules slide back in behind a clean surface.
-  const goHome = useCallback(() => {
-    if (pathname === '/' || leavingRef.current) return
+  const goHome = useCallback(async () => {
+    if (isHome || leavingFrom !== null) return
 
-    leavingRef.current = true
-    restoreFocusRef.current = true
-
-    exitFromRef.current = pathname
-    setLeaving(true)
-    exitTimerRef.current = window.setTimeout(() => {
-      exitTimerRef.current = null
-      navigate({ to: '/' })
-    }, CONTENT_EXIT_MS)
-  }, [navigate, pathname])
-
-  // Any route change settles a pending exit; the timer only exists to reach /.
-  useEffect(() => {
-    if (!leavingRef.current || pathname === exitFromRef.current) return
-
-    if (exitTimerRef.current !== null) {
-      window.clearTimeout(exitTimerRef.current)
-      exitTimerRef.current = null
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (!reduceMotion) {
+      setLeavingFrom(pathname)
+      await wait(CONTENT_EXIT_MS)
     }
-    leavingRef.current = false
-    setLeaving(false)
-  }, [pathname])
 
-  useEffect(
-    () => () => {
-      if (exitTimerRef.current !== null) window.clearTimeout(exitTimerRef.current)
-    },
-    []
-  )
+    if (router.state.location.pathname !== pathname) {
+      setLeavingFrom(null)
+      return
+    }
+
+    try {
+      await navigate({ to: '/', replace: true })
+    } catch {}
+    setLeavingFrom(null)
+    requestAnimationFrame(() => document.getElementById(WORDMARK_ID)?.focus())
+  }, [isHome, leavingFrom, navigate, pathname, router])
+
+  const onEscape = useEffectEvent(() => {
+    void goHome()
+  })
 
   useEffect(() => {
-    if (isHome) return
-
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      goHome()
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+      if ((event.target as Element | null)?.closest('[data-state="open"]')) return
+      onEscape()
     }
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [goHome, isHome])
+  }, [])
 
-  // Focus follows the pane: entering a reading route lands on its content, and
-  // closing it (Escape, back pill, wordmark) returns to the MARTIN link so
-  // keyboard users are not dropped at the top of the document.
-  useEffect(() => {
-    if (!isHome) {
-      paneRef.current?.focus({ preventScroll: true })
-      return
-    }
-    if (!restoreFocusRef.current) return
-
-    restoreFocusRef.current = false
-    const frame = requestAnimationFrame(() => document.getElementById(WORDMARK_ID)?.focus())
-    return () => cancelAnimationFrame(frame)
-  }, [isHome, pathname])
-
-  // The reading pane, not the window, owns the scroll on desktop; small screens
-  // scroll the document, so reset both without a JS breakpoint check.
-  useEffect(() => {
-    if (isHome) return
-
-    paneRef.current?.scrollTo({ top: 0 })
-    window.scrollTo({ top: 0 })
-  }, [isHome, pathname])
+  const attachSurface = useCallback((surface: HTMLDivElement | null) => {
+    if (!surface || surface.dataset.route === '/') return
+    surface.closest('main')?.focus({ preventScroll: true })
+  }, [])
 
   return (
     <HomePage hideNav={!isHome} onNavigateHome={goHome}>
       <div className="h-full md:h-dvh">
         <main
-          ref={paneRef}
           tabIndex={-1}
           className="h-full outline-none [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-theme-300 [&::-webkit-scrollbar-track]:bg-transparent md:h-full md:overflow-y-auto"
         >
-          <div key={pathname} className="route-content min-h-full" data-leaving={leaving}>
+          <div
+            key={pathname}
+            ref={attachSurface}
+            data-route={pathname}
+            data-leaving={leaving}
+            className="route-content min-h-full"
+          >
             <Suspense fallback={null}>
               <Outlet />
             </Suspense>

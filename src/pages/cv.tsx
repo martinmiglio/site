@@ -147,12 +147,11 @@ function CompanyGroupCard({ group }: { group: WorkGroup }) {
 
 export default function CVPage() {
   return (
-    <div id="page">
-      {/* Matches the About pane's optical top (see about.tsx) and keeps the
-          right gutter clear of the scrollbar and the download pill. */}
+    <div>
+      {/* Same optical top as About; pr-12 clears the scrollbar and download pill. */}
       <div className="mx-auto w-full max-w-4xl px-6 pt-4 pb-16 sm:px-8 md:pt-18 md:pr-12 md:pb-16">
         <StickyBackButton />
-        <section className="space-y-8 print:space-y-6" id="to-pdf">
+        <section className="space-y-8 print:space-y-6">
           {/* Page Title */}
           <h1 className="font-bold text-2xl text-theme-800 tracking-tight max-md:mb-6 sm:text-3xl md:sr-only">
             EXPERIENCE
@@ -202,8 +201,7 @@ export default function CVPage() {
           </section>
           <section className="print-force-new-page flex min-h-0 scroll-mb-16 flex-col gap-y-4">
             <h2 className="font-bold text-2xl text-theme-800">Projects</h2>
-            {/* Container-query columns: the reading pane is half the viewport, so
-                viewport breakpoints crammed three cards into ~180px each. */}
+            {/* The pane is half the viewport, so cards size off its width. */}
             <div className="grid grid-cols-1 gap-3 @md:grid-cols-2 @3xl:grid-cols-3 print:gap-2 print:grid-cols-3">
               {RESUME_DATA.projects.map((project) => (
                 <Card

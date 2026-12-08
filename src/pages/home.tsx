@@ -9,14 +9,12 @@ const PAGE_LINKS = [
   { to: '/cv', label: 'EXPERIENCE', event: 'Home CV Link Clicked' }
 ] as const
 
-/** Focus target when a reading pane closes (Escape or the back pill). */
+/** Focus target when a reading pane closes. */
 export const WORDMARK_ID = 'wordmark'
 
 interface HomePageProps {
   children?: ReactNode
-  /** Hide the nav column on small screens so the right pane can own the page. */
   hideNav?: boolean
-  /** Leave the reading pane gracefully instead of switching routes instantly. */
   onNavigateHome?: () => void
 }
 
@@ -28,8 +26,6 @@ export default function HomePage({ children, hideNav, onNavigateHome }: HomePage
   const { pathname } = useLocation()
   const isHome = pathname === '/'
 
-  // Clicking the wordmark from a reading page (or the already-active nav link)
-  // returns home rather than re-entering the page you are already on.
   const onHomeClick = (event: MouseEvent<HTMLAnchorElement>) => {
     if (!isPlainClick(event)) return
     if (isHome) {
@@ -41,12 +37,10 @@ export default function HomePage({ children, hideNav, onNavigateHome }: HomePage
     onNavigateHome()
   }
 
-  // Anywhere blank on the left half closes the reading pane on desktop. Links,
-  // buttons and text selections are left alone so the nav keeps working.
   const onLeftPaneClick = (event: MouseEvent<HTMLDivElement>) => {
     if (isHome || !onNavigateHome) return
     const target = event.target as Element | null
-    if (target?.closest('a, button, input, select, textarea, [role="button"]')) return
+    if (target?.closest('nav, a, button, input, select, textarea, [role="button"]')) return
     if (window.getSelection()?.toString()) return
     onNavigateHome()
   }
@@ -59,9 +53,7 @@ export default function HomePage({ children, hideNav, onNavigateHome }: HomePage
       <div
         onClick={onLeftPaneClick}
         className={cn(
-          'flex w-1/2 cursor-default flex-col justify-center px-8 py-16',
-          // Reading routes stretch the column to the full pane so the whole
-          // left half is a click-to-close target without moving the nav.
+          'flex w-1/2 cursor-default flex-col justify-center px-8 py-16 print:hidden',
           hideNav && 'hidden h-full md:flex md:h-dvh md:justify-start'
         )}
       >
@@ -126,9 +118,8 @@ export default function HomePage({ children, hideNav, onNavigateHome }: HomePage
         </p>
       </div>
 
-      {/* Right Side - Reading pane (the capsules show through it on the landing page).
-          It is its own width container: pages inside query the pane, not the viewport. */}
-      <div className="relative min-w-0 flex-1 md:w-1/2 md:flex-none md:[container-type:inline-size]">
+      {/* The capsules show through this pane; it is its own width container. */}
+      <div className="relative min-w-0 flex-1 md:z-10 md:w-1/2 md:flex-none md:[container-type:inline-size] print:w-full">
         {children}
       </div>
     </div>

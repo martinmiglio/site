@@ -20,8 +20,6 @@ const COLUMNS: Column[] = [
   { id: 'c6', setpointY: 0.33, gapSize: 0.06, tone: 'accent' }
 ]
 
-// Only the two reading routes clear the capsules; `/404` and any unknown URL
-// still show them behind the shell.
 const DETAIL_PATHS: ReadonlySet<string> = new Set(['/about', '/cv'])
 
 // Desktop-only columns are display:none on mobile, so their -1 mobile index is never read.
@@ -82,7 +80,10 @@ const attachStage = (stage: HTMLDivElement | null) => {
     }
   }
 
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
+
   const onPointerMove = (e: PointerEvent) => {
+    if (reduceMotion.matches || stage.closest('[data-nav-state="detail"]')) return
     pointerClientX = e.clientX
     pointerClientY = e.clientY
     scheduleCommit()
@@ -126,10 +127,6 @@ export default function CapsulesBackground() {
 
   return (
     <div
-      // On a reading route the layer lifts above the (right-half) pane so the
-      // pills part over the text as it fades in. `[data-nav-state='detail']`
-      // feathers its left edge (index.css) so no capsule ever crosses the nav;
-      // the washed-out base is the body background already.
       className={`pointer-events-none fixed inset-0 overflow-hidden ${
         isDetail ? '-z-50 md:z-20' : '-z-50'
       }`}
