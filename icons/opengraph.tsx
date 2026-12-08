@@ -10,25 +10,25 @@ const MUTED = '#31651F'
 const TONE_STOPS = {
   light: [
     [0, '#f4f6f2'],
-    [45, '#e8eae3'],
-    [100, '#d8dad3']
+    [50, '#eceee8'],
+    [100, '#e1e3dd']
   ],
   mid: [
     [0, '#f4f6f2'],
-    [50, '#cfe3bc'],
-    [100, '#eaece5']
+    [50, '#d5e6c5'],
+    [100, '#eceee8']
   ],
   deep: [
-    [0, '#b4cd9d'],
-    [45, '#25c922'],
-    [80, '#7bce5f'],
+    [0, '#bdd4a8'],
+    [45, '#37cf34'],
+    [80, '#89d471'],
     [100, '#f4f6f2']
   ],
   accent: [
     [0, '#f4f6f2'],
-    [45, '#a6dd8a'],
-    [70, '#25c922'],
-    [100, '#eaece5']
+    [45, '#b2e299'],
+    [70, '#37cf34'],
+    [100, '#eceee8']
   ]
 } as const
 
@@ -144,16 +144,6 @@ export default {
         }}
       >
         <div style={{ display: 'flex', flexDirection: 'column' }}>
-          <div
-            style={{
-              display: 'flex',
-              width: 56,
-              height: 8,
-              borderRadius: 9999,
-              backgroundColor: GREEN,
-              marginBottom: 32
-            }}
-          />
           <div
             style={{
               display: 'flex',
