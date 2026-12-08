@@ -1,4 +1,3 @@
-import { ExternalLink, Globe } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { StickyBackButton } from '@/components/ui/sticky-back-button'
@@ -148,50 +147,16 @@ function CompanyGroupCard({ group }: { group: WorkGroup }) {
 
 export default function CVPage() {
   return (
-    <div id="page">
-      <div className="mx-auto w-full max-w-4xl px-4 py-16 sm:px-8">
+    <div>
+      {/* Same optical top as About; pr-12 clears the scrollbar and download pill. */}
+      <div className="mx-auto w-full max-w-4xl px-6 pt-4 pb-16 sm:px-8 md:pt-18 md:pr-12 md:pb-16">
         <StickyBackButton />
-        <section className="space-y-8 print:space-y-6" id="to-pdf">
+        <section className="space-y-8 print:space-y-6">
           {/* Page Title */}
-          <h1 className="mb-8 font-extrabold text-4xl text-theme-950 sm:text-5xl md:text-6xl">
-            <span
-              className="animate-shine bg-linear-to-r from-35% from-theme-500 via-theme-300 to-65% to-theme-500 bg-clip-text fill-mode-forwards text-transparent"
-              id="print-ignore"
-            >
-              EXPERIENCE
-            </span>
+          <h1 className="font-bold text-2xl text-theme-800 tracking-tight max-md:mb-6 sm:text-3xl md:sr-only">
+            EXPERIENCE
           </h1>
 
-          {/* Header Info */}
-          <div className="mb-8">
-            <h2 className="mb-2 font-bold text-2xl text-theme-800">{RESUME_DATA.name}</h2>
-            <p className="mb-4 text-lg text-theme-700">{RESUME_DATA.about}</p>
-            {/* martinmiglio.dev */}
-            <a
-              className="pdf-only inline-flex gap-x-1.5 align-baseline leading-none transition-colors duration-200 hover:text-theme-500"
-              href={RESUME_DATA.personalWebsiteUrl}
-              target="_blank"
-              data-umami-event="CV Personal Website Link Clicked"
-            >
-              <ExternalLink className="h-4 w-4" />
-              martinmiglio.dev
-            </a>
-            <p className="items-center text-theme-600" id="print-ignore">
-              <a
-                className="inline-flex gap-x-1.5 align-baseline leading-none transition-colors duration-200 hover:text-theme-500"
-                href={RESUME_DATA.locationLink}
-                target="_blank"
-                data-umami-event="CV Location Link Clicked"
-              >
-                <Globe className="h-4 w-4" />
-                {RESUME_DATA.location}
-              </a>
-            </p>
-          </div>
-          <section className="flex min-h-0 flex-col gap-y-4">
-            <h2 className="font-bold text-2xl text-theme-800">About</h2>
-            <p className="text-lg text-theme-700 leading-relaxed">{RESUME_DATA.summary}</p>
-          </section>
           <section className="flex min-h-0 flex-col gap-y-4">
             <h2 className="font-bold text-2xl text-theme-800">Work Experience</h2>
             {WORK_GROUPS.map((group, index) =>
@@ -236,7 +201,8 @@ export default function CVPage() {
           </section>
           <section className="print-force-new-page flex min-h-0 scroll-mb-16 flex-col gap-y-4">
             <h2 className="font-bold text-2xl text-theme-800">Projects</h2>
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 print:grid-cols-3 print:gap-2">
+            {/* The pane is half the viewport, so cards size off its width. */}
+            <div className="grid grid-cols-1 gap-3 @md:grid-cols-2 @3xl:grid-cols-3 print:gap-2 print:grid-cols-3">
               {RESUME_DATA.projects.map((project) => (
                 <Card
                   key={project.title}

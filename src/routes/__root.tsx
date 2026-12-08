@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 
-import { createRootRoute, HeadContent, Outlet, Scripts } from '@tanstack/react-router'
+import { createRootRoute, HeadContent, Outlet, Scripts, useMatches } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import appCss from '@/assets/index.css?url'
 import CapsulesBackground from '@/components/backgrounds/CapsulesBackground'
@@ -101,6 +101,11 @@ function RootComponent() {
 }
 
 function RootDocument({ children }: Readonly<{ children: ReactNode }>) {
+  const matches = useMatches()
+  const capsulesOpen = matches.some(
+    (m) => m.routeId.startsWith('/_home/') && m.routeId !== '/_home/'
+  )
+
   return (
     <html lang="en">
       <head>
@@ -113,7 +118,7 @@ function RootDocument({ children }: Readonly<{ children: ReactNode }>) {
         />
       </head>
       <body className="bg-theme-50 font-sans antialiased">
-        <CapsulesBackground />
+        <CapsulesBackground open={capsulesOpen} />
         {children}
         <Scripts />
       </body>

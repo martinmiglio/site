@@ -1,41 +1,99 @@
-import { Link } from '@tanstack/react-router'
+import { Link, useLocation } from '@tanstack/react-router'
 import { ArrowUpRight } from 'lucide-react'
+import type { MouseEvent, ReactNode } from 'react'
 import ContactMenu from '@/components/ContactMenu'
+import { cn, isPlainClick } from '@/lib/utils'
 
-export default function HomePage() {
+const PAGE_LINKS = [
+  { to: '/about', label: 'ABOUT', event: 'Home Bio Link Clicked' },
+  { to: '/cv', label: 'EXPERIENCE', event: 'Home CV Link Clicked' }
+] as const
+
+export const WORDMARK_ID = 'wordmark'
+
+interface HomePageProps {
+  children?: ReactNode
+  hideNav?: boolean
+  onNavigateHome?: () => void
+}
+
+export default function HomePage({ children, hideNav, onNavigateHome }: HomePageProps) {
+  const { pathname } = useLocation()
+  const isHome = pathname === '/'
+
+  const onHomeClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (!isPlainClick(event)) return
+    if (isHome) {
+      event.preventDefault()
+      return
+    }
+    if (!onNavigateHome) return
+    event.preventDefault()
+    onNavigateHome()
+  }
+
+  const onLeftPaneClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (isHome || !onNavigateHome) return
+    const target = event.target as Element | null
+    if (target?.closest('nav, a, button, input, select, textarea, [role="button"]')) return
+    if (window.getSelection()?.toString()) return
+    onNavigateHome()
+  }
+
   return (
-    <div className="flex h-full grow" id="page">
+    <div className="flex h-full grow items-start">
       {/* Left Side - Menu */}
-      <div className="flex w-1/2 flex-col justify-center px-8 py-16">
+      {/* Escape is the keyboard path home, so this click target needs no key handler. */}
+      {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
+      <div
+        onClick={onLeftPaneClick}
+        className={cn(
+          'flex w-1/2 cursor-default flex-col justify-center px-8 py-16 print:hidden',
+          hideNav && 'hidden h-full md:flex md:h-dvh md:justify-start'
+        )}
+      >
         {/* Main Title */}
         <h1 className="mb-12 font-extrabold text-5xl text-theme-950 sm:text-6xl md:text-7xl">
-          <span className="animate-shine bg-linear-to-r from-35% from-theme-500 via-theme-300 to-65% to-theme-500 bg-clip-text fill-mode-forwards text-transparent">
-            MARTIN
-          </span>
+          <Link
+            to="/"
+            id={WORDMARK_ID}
+            onClick={onHomeClick}
+            aria-current={isHome ? 'page' : undefined}
+            className="block w-fit"
+          >
+            <span className="animate-shine bg-linear-to-r from-35% from-theme-500 via-theme-300 to-65% to-theme-500 bg-clip-text fill-mode-forwards text-transparent">
+              MARTIN
+            </span>
+          </Link>
         </h1>
 
         {/* Navigation Links */}
-        <nav className="mb-8 flex flex-col gap-4">
-          <Link
-            to="/about"
-            preload="render"
-            startTransition
-            viewTransition
-            className="w-fit text-left font-bold text-2xl text-theme-700 transition-colors duration-200 hover:text-theme-500"
-            data-umami-event="Home Bio Link Clicked"
-          >
-            ABOUT
-          </Link>
-          <Link
-            to="/cv"
-            preload="render"
-            startTransition
-            viewTransition
-            className="w-fit text-left font-bold text-2xl text-theme-700 transition-colors duration-200 hover:text-theme-500"
-            data-umami-event="Home CV Link Clicked"
-          >
-            EXPERIENCE
-          </Link>
+        <nav className="mb-8 flex w-fit flex-col gap-4">
+          {PAGE_LINKS.map((link) => {
+            const isActive = pathname === link.to
+
+            return (
+              <Link
+                key={link.to}
+                to={link.to}
+                preload="render"
+                startTransition
+                aria-current={isActive ? 'page' : undefined}
+                onClick={(event) => {
+                  if (!isActive || !isPlainClick(event) || !onNavigateHome) return
+                  event.preventDefault()
+                  onNavigateHome()
+                }}
+                className={cn(
+                  'w-fit text-left font-bold text-2xl transition-colors duration-200 hover:text-theme-500',
+                  isActive ? 'text-theme-500' : 'text-theme-700'
+                )}
+                data-umami-event={link.event}
+              >
+                {link.label}
+              </Link>
+            )
+          })}
           <a
             href="https://github.com/martinmiglio"
             target="_blank"
@@ -55,9 +113,9 @@ export default function HomePage() {
         </p>
       </div>
 
-      {/* Right Side - Background Area */}
-      <div className="relative w-1/2">
-        {/* This area will be filled by the background component */}
+      {/* The capsules show through this pane; it is its own width container. */}
+      <div className="relative min-w-0 flex-1 md:z-10 md:w-1/2 md:flex-none md:[container-type:inline-size] print:w-full">
+        {children}
       </div>
     </div>
   )

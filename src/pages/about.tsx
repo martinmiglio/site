@@ -1,40 +1,35 @@
+import { Globe } from 'lucide-react'
 import { StickyBackButton } from '@/components/ui/sticky-back-button'
 import { RESUME_DATA } from '@/data/resume-data'
 
 export default function AboutPage() {
   return (
-    <div id="page">
-      <div className="mx-auto w-full max-w-4xl px-8 py-16">
-        {/* Sticky Back Button */}
+    <div>
+      {/* pt-18 lands the first line's cap level with the wordmark's. */}
+      <div className="mx-auto w-full max-w-4xl px-6 pt-4 pb-16 sm:px-8 md:pt-18 md:pr-12 md:pb-16">
         <StickyBackButton />
-        {/* Page Title */}
-        <h1 className="mb-8 font-extrabold text-4xl text-theme-950 sm:text-5xl md:text-6xl">
-          <span className="animate-shine bg-linear-to-r from-35% from-theme-500 via-theme-300 to-65% to-theme-500 bg-clip-text fill-mode-forwards text-transparent">
+        <section className="space-y-6">
+          <h1 className="font-bold text-2xl text-theme-800 tracking-tight max-md:mb-6 sm:text-3xl md:sr-only">
             ABOUT
-          </span>
-        </h1>
+          </h1>
 
-        {/* Bio Content */}
-        <div className="space-y-6 text-lg text-theme-700 leading-relaxed">
-          {/* Short Bio */}
-          <p className="font-medium text-theme-800 text-xl">{RESUME_DATA.about}</p>
-
-          {/* Detailed Summary */}
-          <p className="text-base">{RESUME_DATA.summary}</p>
-
-          {/* Location */}
-          <div className="pt-4">
-            <p className="text-sm text-theme-600">
+          <div>
+            <h2 className="mb-2 font-bold text-2xl text-theme-800">{RESUME_DATA.name}</h2>
+            <p className="items-center text-theme-600">
               <a
+                className="inline-flex gap-x-1.5 align-baseline leading-none transition-colors duration-200 hover:text-theme-500"
                 href={RESUME_DATA.locationLink}
                 target="_blank"
-                className="transition-colors duration-200 hover:text-theme-500"
+                rel="noopener"
               >
+                <Globe className="h-4 w-4" />
                 {RESUME_DATA.location}
               </a>
             </p>
           </div>
-        </div>
+
+          <p className="text-lg text-theme-700 leading-relaxed">{RESUME_DATA.summary}</p>
+        </section>
       </div>
     </div>
   )

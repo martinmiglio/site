@@ -6,22 +6,6 @@
   :root {
     --radius: 0.5rem;
   }
-
-  /* Hide elements that should only appear in PDF */
-  .pdf-only {
-    display: none;
-  }
-
-  /* Show pdf-only elements when printing/exporting to PDF */
-  @media print {
-    .pdf-only {
-      display: block;
-    }
-  }
-
-  .pdf-only.print {
-    display: block;
-  }
 }
 
 @theme inline {
@@ -238,6 +222,32 @@
   }
 }
 
+@keyframes routeContentIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.route-content {
+  animation: routeContentIn 240ms cubic-bezier(0.33, 1, 0.68, 1) 140ms both;
+}
+
+@media (max-width: 767px) {
+  .route-content {
+    animation-duration: 140ms;
+    animation-delay: 0ms;
+  }
+}
+
+.route-content[data-leaving='true'] {
+  animation: none;
+  opacity: 0;
+  transition: opacity 140ms ease-in;
+}
+
 /* CapsulesBackground spring is sampled from a prior JS integrator with
    stiffness 161, damping 20.5, ζ≈0.81 — a tiny overshoot is expected. */
 @property --pointer-x {
@@ -270,9 +280,10 @@
   inherits: false;
   initial-value: 0.06;
 }
+/* Inherited: the pills read their column index for the parting stagger. */
 @property --column-index-desktop {
   syntax: '<integer>';
-  inherits: false;
+  inherits: true;
   initial-value: 0;
 }
 @property --column-index-mobile {
@@ -292,6 +303,12 @@
   --gap-scale: 0.65;
   --capsules-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --capsules-spring-duration: 650ms;
+  --capsules-open-duration: 520ms;
+  --capsules-open-ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --capsules-open-stagger: 30ms;
+  --capsules-close-duration: 380ms;
+  --capsules-close-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --capsules-travel: 108dvh;
   transition:
     --pointer-x var(--capsules-spring-duration) var(--capsules-spring),
     --pointer-y var(--capsules-spring-duration) var(--capsules-spring),
@@ -354,6 +371,7 @@
     -18px -18px 30px rgba(255, 255, 255, 0.95),
     inset 6px 6px 14px rgba(255, 255, 255, 0.55),
     inset -6px -6px 14px rgba(120, 138, 120, 0.18);
+  transition: transform var(--capsules-close-duration) var(--capsules-close-ease);
 }
 
 .capsules-pill--top {
@@ -369,6 +387,7 @@
 .capsules-wash {
   position: absolute;
   inset: 0;
+  transition: opacity var(--capsules-close-duration) var(--capsules-close-ease);
 }
 
 .capsules-wash--desktop {
@@ -389,6 +408,51 @@
     rgb(from var(--theme-50) r g b / 0.3) 55%,
     transparent 70%
   );
+}
+
+@media (min-width: 768px) {
+  [data-nav-state='detail'] .capsules-pill {
+    transition-duration: var(--capsules-open-duration);
+    transition-timing-function: var(--capsules-open-ease);
+    transition-delay: calc(var(--column-index-desktop) * var(--capsules-open-stagger));
+  }
+
+  [data-nav-state='detail'] .capsules-pill--top {
+    transform: translate3d(0, calc(-1 * var(--capsules-travel)), 0);
+  }
+
+  [data-nav-state='detail'] .capsules-pill--bottom {
+    transform: translate3d(0, var(--capsules-travel), 0);
+  }
+
+  [data-nav-state='detail'] {
+    mask-image: linear-gradient(to right, transparent 44%, black 52%);
+  }
+}
+
+[data-nav-state='detail'] .capsules-wash {
+  opacity: 0;
+  transition-duration: var(--capsules-open-duration);
+  transition-timing-function: ease-in;
+}
+
+@media (max-width: 767px) {
+  [data-nav-state='detail'] .capsules-stage,
+  [data-nav-state='detail'] .capsules-wash {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .route-content,
+  .route-content[data-leaving='true'],
+  .capsules-stage,
+  .capsules-col,
+  .capsules-pill,
+  .capsules-wash {
+    animation: none;
+    transition: none;
+  }
 }
 
 .pebble {

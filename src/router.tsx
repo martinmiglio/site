@@ -6,7 +6,8 @@ import { routeTree } from './routeTree.gen'
 export function getRouter() {
   const router = createRouter({
     routeTree,
-    scrollRestoration: true
+    scrollRestoration: true,
+    scrollToTopSelectors: ['main']
   })
 
   return router

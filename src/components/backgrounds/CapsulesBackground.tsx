@@ -42,7 +42,8 @@ const attachStage = (stage: HTMLDivElement | null) => {
   let lastY = Number.NaN
 
   const refreshStageRect = () => {
-    stageRect = stage.getBoundingClientRect()
+    const rect = stage.getBoundingClientRect()
+    if (rect.width && rect.height) stageRect = rect
   }
 
   const commit = () => {
@@ -77,7 +78,14 @@ const attachStage = (stage: HTMLDivElement | null) => {
     }
   }
 
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
+
   const onPointerMove = (e: PointerEvent) => {
+    if (reduceMotion.matches || stage.closest('[data-nav-state="detail"]')) {
+      deactivate()
+      return
+    }
+    if (stageRect.width === 0 || stageRect.height === 0) refreshStageRect()
     pointerClientX = e.clientX
     pointerClientY = e.clientY
     scheduleCommit()
@@ -115,11 +123,15 @@ const attachStage = (stage: HTMLDivElement | null) => {
   }
 }
 
-export default function CapsulesBackground() {
+export default function CapsulesBackground({ open = false }: { open?: boolean }) {
   return (
-    <div className="-z-50 pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
-      <div className="absolute inset-0 bg-theme-50" />
-
+    <div
+      className={`pointer-events-none fixed inset-0 overflow-hidden ${
+        open ? '-z-50 md:z-20' : '-z-50'
+      }`}
+      aria-hidden="true"
+      data-nav-state={open ? 'detail' : 'home'}
+    >
       <div
         ref={attachStage}
         className="capsules-stage absolute top-[-8%] right-[-8%] bottom-[-8%] left-[45%] flex gap-[1.5%] md:right-auto md:bottom-auto md:left-[40%] md:h-[116%] md:w-[76%]"
