@@ -45,7 +45,8 @@ const attachStage = (stage: HTMLDivElement | null) => {
   let lastY = Number.NaN
 
   const refreshStageRect = () => {
-    stageRect = stage.getBoundingClientRect()
+    const rect = stage.getBoundingClientRect()
+    if (rect.width && rect.height) stageRect = rect
   }
 
   const commit = () => {
@@ -83,7 +84,11 @@ const attachStage = (stage: HTMLDivElement | null) => {
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 
   const onPointerMove = (e: PointerEvent) => {
-    if (reduceMotion.matches || stage.closest('[data-nav-state="detail"]')) return
+    if (reduceMotion.matches || stage.closest('[data-nav-state="detail"]')) {
+      deactivate()
+      return
+    }
+    if (stageRect.width === 0 || stageRect.height === 0) refreshStageRect()
     pointerClientX = e.clientX
     pointerClientY = e.clientY
     scheduleCommit()

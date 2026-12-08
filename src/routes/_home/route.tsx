@@ -52,7 +52,7 @@ function RouteComponent() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
-      if ((event.target as Element | null)?.closest('[data-state="open"]')) return
+      if (document.querySelector('[data-state="open"]')) return
       onEscape()
     }
 
