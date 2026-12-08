@@ -147,7 +147,13 @@ const ffmpeg = spawn(
     '-i',
     '-',
     '-vf',
-    `scale=${CARD_WIDTH}:${CARD_HEIGHT}:flags=lanczos`,
+    `scale=${CARD_WIDTH}:${CARD_HEIGHT}:flags=lanczos:out_color_matrix=bt709`,
+    '-colorspace',
+    'bt709',
+    '-color_primaries',
+    'bt709',
+    '-color_trc',
+    'bt709',
     '-c:v',
     'libx264',
     '-profile:v',
@@ -171,6 +177,11 @@ const ffmpeg = spawn(
 )
 
 const exitCode = new Promise<number | null>((resolve) => ffmpeg.on('close', resolve))
+
+ffmpeg.on('error', (error) => {
+  console.error(`ffmpeg failed to start: ${error.message}`)
+  process.exit(1)
+})
 
 const writeFrame = (frame: Uint8ClampedArray) =>
   new Promise<void>((resolve, reject) => {

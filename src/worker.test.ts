@@ -8,9 +8,16 @@ const ASSET_HEADERS = {
   'cache-control': 'public, max-age=86400'
 }
 
-const fakeEnv = (body: Uint8Array<ArrayBuffer> = BODY, status = 200): Env => ({
+const fakeEnv = (
+  body: Uint8Array<ArrayBuffer> = BODY,
+  status = 200,
+  seen: Request[] = []
+): Env => ({
   ASSETS: {
-    fetch: async () => new Response(body, { status, headers: ASSET_HEADERS })
+    fetch: async (req) => {
+      seen.push(req)
+      return new Response(body, { status, headers: ASSET_HEADERS })
+    }
   }
 })
 
@@ -42,6 +49,15 @@ describe('parseRange', () => {
     expect(parseRange('items=0-1', 100)).toEqual({ kind: 'ignore' })
     expect(parseRange('bytes=0-1,4-5', 100)).toEqual({ kind: 'ignore' })
     expect(parseRange('bytes=-', 100)).toEqual({ kind: 'ignore' })
+  })
+
+  it('accepts a case-insensitive range unit and surrounding whitespace', () => {
+    expect(parseRange('Bytes=0-1', 100)).toEqual({ kind: 'partial', start: 0, end: 1 })
+    expect(parseRange('  bytes=0-1  ', 100)).toEqual({ kind: 'partial', start: 0, end: 1 })
+  })
+
+  it('clamps a suffix larger than the file to the whole file', () => {
+    expect(parseRange('bytes=-500', 10)).toEqual({ kind: 'partial', start: 0, end: 9 })
   })
 })
 
@@ -77,6 +93,31 @@ describe('og video worker', () => {
     expect(await response.text()).toBe('')
   })
 
+  it('answers HEAD with a range using the slice size', async () => {
+    const response = await worker.fetch(
+      request('/og-video.mp4', { method: 'HEAD', headers: { range: 'bytes=2-5' } }),
+      fakeEnv()
+    )
+
+    expect(response.status).toBe(206)
+    expect(response.headers.get('content-range')).toBe('bytes 2-5/10')
+    expect(response.headers.get('content-length')).toBe('4')
+    expect(await response.text()).toBe('')
+  })
+
+  it('fetches the whole asset with a fresh GET, ignoring the client range and method', async () => {
+    const seen: Request[] = []
+    await worker.fetch(
+      request('/og-video.mp4?v1', { method: 'HEAD', headers: { range: 'bytes=0-1' } }),
+      fakeEnv(BODY, 200, seen)
+    )
+
+    expect(seen).toHaveLength(1)
+    expect(seen[0].method).toBe('GET')
+    expect(seen[0].headers.get('range')).toBeNull()
+    expect(seen[0].url).toBe('https://example.test/og-video.mp4?v1')
+  })
+
   it('keeps the asset cache headers', async () => {
     const response = await worker.fetch(request('/og-video.mp4'), fakeEnv())
 
@@ -102,8 +143,23 @@ describe('og video worker', () => {
   })
 
   it('delegates every other path to the asset layer', async () => {
-    const response = await worker.fetch(request('/about'), fakeEnv(BODY, 404))
+    const seen: Request[] = []
+    const response = await worker.fetch(request('/about'), fakeEnv(BODY, 404, seen))
 
     expect(response.status).toBe(404)
+    expect(response.headers.get('accept-ranges')).toBeNull()
+    expect(seen).toHaveLength(1)
+    expect(seen[0].url).toBe('https://example.test/about')
+  })
+
+  it('serves an out-of-bounds range on HEAD as 416', async () => {
+    const response = await worker.fetch(
+      request('/og-video.mp4', { method: 'HEAD', headers: { range: 'bytes=50-' } }),
+      fakeEnv()
+    )
+
+    expect(response.status).toBe(416)
+    expect(response.headers.get('content-range')).toBe('bytes */10')
+    expect(await response.text()).toBe('')
   })
 })

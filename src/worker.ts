@@ -3,8 +3,9 @@
  *
  * Cloudflare's static asset layer answers Range requests with 200 and the whole
  * file, so iMessage's preview player (which needs 206 + Content-Range) falls
- * back to og:image. Only this path runs worker-first (see `alchemy.run.ts`);
- * every other request goes straight to `env.ASSETS` and stays assets-first.
+ * back to og:image. Only this path runs worker-first (see `alchemy.run.ts`); the
+ * fetch below goes straight to `env.ASSETS`, so every other request that
+ * matches an asset stays assets-first.
  *
  * The 120 KB file is buffered per request, which is fine at this size. A larger
  * video belongs in R2, where `get(key, { range })` does the slicing natively.
@@ -26,7 +27,7 @@ export type RangeResult =
   | { kind: 'unsatisfiable' }
   | { kind: 'partial'; start: number; end: number }
 
-const RANGE = /^bytes=(\d*)-(\d*)$/
+const RANGE = /^bytes=(\d*)-(\d*)$/i
 
 /**
  * Parses a single `Range` header against the asset size.
@@ -77,6 +78,8 @@ const ogVideo = async (request: Request, env: Env): Promise<Response> => {
   const headers = new Headers(asset.headers)
   headers.set('content-type', headers.get('content-type') ?? 'video/mp4')
   headers.set('accept-ranges', 'bytes')
+  // The whole file is buffered below, so any upstream encoding is stale.
+  headers.delete('content-encoding')
 
   const range = parseRange(request.headers.get('range'), size)
 

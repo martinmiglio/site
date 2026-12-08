@@ -2,8 +2,9 @@
  * Shared geometry and palette for the social card and its animated twin.
  *
  * `icons/opengraph.tsx` renders the static PNG through Satori; `icons/og-video.ts`
- * renders the MP4 loop with Canvas2D. Both read the constants below, so the
- * poster and the video cannot drift apart.
+ * renders the MP4 loop with Canvas2D. Both read the palette and geometry below,
+ * so the two stay visually consistent (the video animates the capsule gaps, so
+ * frame zero is close to — not identical to — the poster).
  */
 
 export const CARD_WIDTH = 1200
