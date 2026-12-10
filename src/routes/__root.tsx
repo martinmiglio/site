@@ -5,6 +5,7 @@ import type { ReactNode } from 'react'
 import appCss from '@/assets/index.css?url'
 import CapsulesBackground from '@/components/backgrounds/CapsulesBackground'
 import { SITE_URL } from '@/lib/site'
+import { videoObject } from '@/lib/video-object'
 import NotFoundPage from '@/pages/404'
 
 export const Route = createRootRoute({
@@ -142,11 +143,18 @@ function RootDocument({ children }: Readonly<{ children: ReactNode }>) {
   const capsulesOpen = matches.some(
     (m) => m.routeId.startsWith('/_home/') && m.routeId !== '/_home/'
   )
+  const isHome = !capsulesOpen && matches.some((m) => m.routeId === '/_home/')
 
   return (
     <html lang="en">
       <head>
         <HeadContent />
+        {isHome && (
+          <script
+            type="application/ld+json"
+            dangerouslySetInnerHTML={{ __html: JSON.stringify(videoObject) }}
+          />
+        )}
         <script
           async
           src="https://analytics.martinmiglio.dev/script.js"
