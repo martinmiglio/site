@@ -49,6 +49,10 @@ export const Route = createRootRoute({
         content: `${SITE_URL}/opengraph.png?v2`
       },
       {
+        property: 'og:image:type',
+        content: 'image/png'
+      },
+      {
         property: 'og:image:width',
         content: '1200'
       },
@@ -57,8 +61,36 @@ export const Route = createRootRoute({
         content: '630'
       },
       {
+        property: 'og:image:alt',
+        content: 'Martin Miglio, Product Engineer, beside seven green capsule columns'
+      },
+      {
         property: 'og:type',
-        content: 'website'
+        content: 'video.other'
+      },
+      {
+        property: 'og:video',
+        content: `${SITE_URL}/og-video.mp4?v1`
+      },
+      {
+        property: 'og:video:url',
+        content: `${SITE_URL}/og-video.mp4?v1`
+      },
+      {
+        property: 'og:video:secure_url',
+        content: `${SITE_URL}/og-video.mp4?v1`
+      },
+      {
+        property: 'og:video:type',
+        content: 'video/mp4'
+      },
+      {
+        property: 'og:video:width',
+        content: '1200'
+      },
+      {
+        property: 'og:video:height',
+        content: '630'
       },
       {
         name: 'twitter:card',
@@ -75,6 +107,10 @@ export const Route = createRootRoute({
       {
         name: 'twitter:image',
         content: `${SITE_URL}/opengraph.png?v2`
+      },
+      {
+        name: 'twitter:image:alt',
+        content: 'Martin Miglio, Product Engineer, beside seven green capsule columns'
       }
     ],
     links: [

@@ -97,6 +97,8 @@ export default Alchemy.Stack(
       '  Content-Type: text/plain; charset=utf-8',
       '/llms-full.txt',
       '  Content-Type: text/plain; charset=utf-8',
+      '/og-video.mp4',
+      '  Cache-Control: public, max-age=86400',
       '/',
       '  Link: </index.md>; rel="alternate"; type="text/markdown"',
       '/about',
@@ -108,12 +110,15 @@ export default Alchemy.Stack(
     ].join('\n')
 
     // Fully prerendered output: `vite build` writes static files to
-    // dist/client, so the deploy needs no Worker script — Cloudflare's asset
-    // layer serves every request, including the prerendered /404.html.
+    // dist/client, so Cloudflare's asset layer serves every request, including
+    // the prerendered /404.html. The Worker exists for one job: real Range
+    // (206) responses on /og-video.mp4, which iMessage needs. `runWorkerFirst`
+    // is scoped to that path, so everything else stays assets-first.
     const site = yield* Cloudflare.Website.StaticSite('Website', {
       name: isProduction ? 'martin-site' : `martin-site-${stage}`,
       command: 'bun run build',
       outdir: 'dist/client',
+      main: './src/worker.ts',
       env: { VITE_SITE_URL: siteUrl },
       compatibility: {
         date: '2026-12-06',
@@ -121,6 +126,7 @@ export default Alchemy.Stack(
       },
       workersDev: true,
       assets: {
+        runWorkerFirst: ['/og-video.mp4'],
         htmlHandling: 'drop-trailing-slash',
         notFoundHandling: '404-page',
         headers: assetHeaders
