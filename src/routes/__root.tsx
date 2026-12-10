@@ -159,7 +159,12 @@ function RootDocument({ children }: Readonly<{ children: ReactNode }>) {
           async
           src="https://analytics.martinmiglio.dev/script.js"
           data-website-id="6b71e8bb-208f-4cce-a1a7-10802153c6cc"
-          data-domains="vue.martinmiglio.dev,martinmiglio.dev"
+          data-domains="martinmiglio.dev,www.martinmiglio.dev"
+        />
+        <script
+          defer
+          src="https://analytics.martinmiglio.dev/recorder.js"
+          data-website-id="6b71e8bb-208f-4cce-a1a7-10802153c6cc"
         />
       </head>
       <body className="bg-theme-50 font-sans antialiased">
