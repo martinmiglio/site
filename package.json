@@ -31,7 +31,7 @@
     "@alchemy.run/github": "2.0.0-beta.88",
     "@radix-ui/react-collapsible": "^1.1.12",
     "@radix-ui/react-slot": "^1.2.3",
-    "@tailwindcss/vite": "^4.3.0",
+    "@tailwindcss/vite": "^4.3.5",
     "@tanstack/react-devtools": "^0.10.5",
     "@tanstack/react-router": "1.171.0",
     "@tanstack/react-router-devtools": "1.167.5",
