@@ -21,6 +21,9 @@ jobs:
           build: markup
 
       - name: Test Blood markup package
+        env:
+          BLOOD_CC: /usr/bin/clang-23
+          BLOOD_RT_SCRUB: '1'
         run: |
           set -euo pipefail
           blood="$HOME/.blood/bin/blood"
@@ -31,7 +34,7 @@ jobs:
             "$blood" --db "$db" load .
             "$blood" --db "$db" check .
             "$blood" --db "$db" lint .
-            "$blood" --db "$db" test .
+            "$blood" --db "$db" test . --engine native
           )
           BLOOD="$blood" bash blood-ui/check-compile-fail.sh
 
