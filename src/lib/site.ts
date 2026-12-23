@@ -11,7 +11,10 @@ export const DEFAULT_SITE_URL = 'https://martinmiglio.dev'
 
 export function normalizeSiteUrl(siteUrl?: string | null): string {
   const trimmed = siteUrl?.trim()
-  return (trimmed || DEFAULT_SITE_URL).replace(/\/+$/, '')
+  const base = trimmed || DEFAULT_SITE_URL
+  let end = base.length
+  while (end > 0 && base.charCodeAt(end - 1) === 47) end -= 1
+  return base.slice(0, end)
 }
 
 export function getSiteUrl(): string {
