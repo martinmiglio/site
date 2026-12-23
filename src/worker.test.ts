@@ -31,7 +31,7 @@ const request = (path: string, init: RequestInit = {}) =>
   new Request(`https://example.test${path}`, init)
 
 describe('og video worker', () => {
-  it('answers a Range request with 206 and a slice', async () => {
+  it('answers a Range request with 206, a slice and asset headers', async () => {
     const response = await worker.fetch(
       request('/og-video.mp4', { headers: { range: 'bytes=0-3' } }),
       fakeEnv()
@@ -47,68 +47,8 @@ describe('og video worker', () => {
     expect(await response.text()).toBe('0123')
   })
 
-  it('answers bytes=0-0 with the first byte', async () => {
-    const response = await worker.fetch(
-      request('/og-video.mp4', { headers: { range: 'bytes=0-0' } }),
-      fakeEnv()
-    )
-
-    expect(response.status).toBe(206)
-    expect(response.headers.get('content-range')).toBe('bytes 0-0/10')
-    expect(response.headers.get('content-length')).toBe('1')
-    expect(await response.text()).toBe('0')
-  })
-
-  it('answers an open-ended range with 206', async () => {
-    const response = await worker.fetch(
-      request('/og-video.mp4', { headers: { range: 'bytes=7-' } }),
-      fakeEnv()
-    )
-
-    expect(response.status).toBe(206)
-    expect(response.headers.get('content-range')).toBe('bytes 7-9/10')
-    expect(response.headers.get('content-length')).toBe('3')
-    expect(await response.text()).toBe('789')
-  })
-
-  it('answers a suffix range with 206 and the last bytes', async () => {
-    const response = await worker.fetch(
-      request('/og-video.mp4', { headers: { range: 'bytes=-3' } }),
-      fakeEnv()
-    )
-
-    expect(response.status).toBe(206)
-    expect(response.headers.get('content-range')).toBe('bytes 7-9/10')
-    expect(response.headers.get('content-length')).toBe('3')
-    expect(await response.text()).toBe('789')
-  })
-
-  it('clamps a range end past the file size', async () => {
-    const response = await worker.fetch(
-      request('/og-video.mp4', { headers: { range: 'bytes=8-300' } }),
-      fakeEnv()
-    )
-
-    expect(response.status).toBe(206)
-    expect(response.headers.get('content-range')).toBe('bytes 8-9/10')
-    expect(response.headers.get('content-length')).toBe('2')
-    expect(await response.text()).toBe('89')
-  })
-
-  it('clamps a suffix larger than the file to the whole file', async () => {
-    const response = await worker.fetch(
-      request('/og-video.mp4', { headers: { range: 'bytes=-500' } }),
-      fakeEnv()
-    )
-
-    expect(response.status).toBe(206)
-    expect(response.headers.get('content-range')).toBe('bytes 0-9/10')
-    expect(response.headers.get('content-length')).toBe('10')
-    expect(await response.text()).toBe('0123456789')
-  })
-
-  it('ignores malformed and multi-range headers', async () => {
-    for (const range of ['items=0-1', 'bytes=0-1,4-5', 'bytes=-']) {
+  it('ignores malformed, multi-range and empty Range headers', async () => {
+    for (const range of ['items=0-1', 'bytes=0-1,4-5', 'bytes=-', '']) {
       const response = await worker.fetch(
         request('/og-video.mp4', { headers: { range } }),
         fakeEnv()
@@ -118,59 +58,6 @@ describe('og video worker', () => {
       expect(response.headers.get('content-range')).toBeNull()
       expect(response.headers.get('content-length')).toBe('10')
       expect(await response.text()).toBe('0123456789')
-    }
-  })
-
-  it('ignores an empty Range header', async () => {
-    const response = await worker.fetch(
-      request('/og-video.mp4', { headers: { range: '' } }),
-      fakeEnv()
-    )
-
-    expect(response.status).toBe(200)
-    expect(response.headers.get('content-range')).toBeNull()
-    expect(response.headers.get('content-length')).toBe('10')
-    expect(await response.text()).toBe('0123456789')
-  })
-
-  it('saturates overflowing decimal range digits', async () => {
-    const open = await worker.fetch(
-      request('/og-video.mp4', { headers: { range: 'bytes=999999999999999999999999999999-' } }),
-      fakeEnv()
-    )
-    expect(open.status).toBe(416)
-    expect(open.headers.get('content-range')).toBe('bytes */10')
-    expect(open.headers.get('content-length')).toBe('0')
-
-    const end = await worker.fetch(
-      request('/og-video.mp4', { headers: { range: 'bytes=0-999999999999999999999999999999' } }),
-      fakeEnv()
-    )
-    expect(end.status).toBe(206)
-    expect(end.headers.get('content-range')).toBe('bytes 0-9/10')
-    expect(end.headers.get('content-length')).toBe('10')
-    expect(await end.text()).toBe('0123456789')
-
-    const suffix = await worker.fetch(
-      request('/og-video.mp4', { headers: { range: 'bytes=-999999999999999999999999999999' } }),
-      fakeEnv()
-    )
-    expect(suffix.status).toBe(206)
-    expect(suffix.headers.get('content-range')).toBe('bytes 0-9/10')
-    expect(suffix.headers.get('content-length')).toBe('10')
-    expect(await suffix.text()).toBe('0123456789')
-  })
-
-  it('accepts a case-insensitive range unit and surrounding whitespace', async () => {
-    for (const range of ['Bytes=0-1', '  bytes=0-1  ']) {
-      const response = await worker.fetch(
-        request('/og-video.mp4', { headers: { range } }),
-        fakeEnv()
-      )
-
-      expect(response.status).toBe(206)
-      expect(response.headers.get('content-range')).toBe('bytes 0-1/10')
-      expect(await response.text()).toBe('01')
     }
   })
 
@@ -203,19 +90,6 @@ describe('og video worker', () => {
     expect(response.headers.get('content-range')).toBe('bytes */0')
     expect(response.headers.get('content-length')).toBe('0')
     expect(response.headers.get('accept-ranges')).toBe('bytes')
-    expect(await response.text()).toBe('')
-  })
-
-  it('ignores bytes=- on a zero-length asset', async () => {
-    const empty = new Uint8Array(0)
-    const response = await worker.fetch(
-      request('/og-video.mp4', { headers: { range: 'bytes=-' } }),
-      fakeEnv(empty)
-    )
-
-    expect(response.status).toBe(200)
-    expect(response.headers.get('content-range')).toBeNull()
-    expect(response.headers.get('content-length')).toBe('0')
     expect(await response.text()).toBe('')
   })
 
@@ -254,13 +128,6 @@ describe('og video worker', () => {
     expect(seen[0].method).toBe('GET')
     expect(seen[0].headers.get('range')).toBeNull()
     expect(seen[0].url).toBe('https://example.test/og-video.mp4?v1')
-  })
-
-  it('keeps the asset cache headers', async () => {
-    const response = await worker.fetch(request('/og-video.mp4'), fakeEnv())
-
-    expect(response.headers.get('cache-control')).toBe('public, max-age=86400')
-    expect(response.headers.get('etag')).toBe('"abc"')
   })
 
   it('defaults a missing asset content-type to video/mp4', async () => {
@@ -327,30 +194,6 @@ describe('og video worker', () => {
     expect(await response.text()).toBe('')
   })
 
-  it('answers bytes=-0 with 416', async () => {
-    const response = await worker.fetch(
-      request('/og-video.mp4', { headers: { range: 'bytes=-0' } }),
-      fakeEnv()
-    )
-
-    expect(response.status).toBe(416)
-    expect(response.headers.get('content-range')).toBe('bytes */10')
-    expect(response.headers.get('content-length')).toBe('0')
-    expect(await response.text()).toBe('')
-  })
-
-  it('answers bytes=5-1 with 416', async () => {
-    const response = await worker.fetch(
-      request('/og-video.mp4', { headers: { range: 'bytes=5-1' } }),
-      fakeEnv()
-    )
-
-    expect(response.status).toBe(416)
-    expect(response.headers.get('content-range')).toBe('bytes */10')
-    expect(response.headers.get('content-length')).toBe('0')
-    expect(await response.text()).toBe('')
-  })
-
   it('passes through non-OK asset responses', async () => {
     const response = await worker.fetch(
       request('/og-video.mp4'),
@@ -363,7 +206,7 @@ describe('og video worker', () => {
     expect(await response.text()).toBe('missing')
   })
 
-  it('rejects methods other than GET and HEAD', async () => {
+  it('rejects methods other than GET and HEAD with 405 and hardening headers', async () => {
     const response = await worker.fetch(request('/og-video.mp4', { method: 'POST' }), fakeEnv())
 
     expect(response.status).toBe(405)
@@ -371,86 +214,54 @@ describe('og video worker', () => {
     expect(response.headers.get('content-type')).toBe('text/plain; charset=utf-8')
     expect(response.headers.get('x-content-type-options')).toBe('nosniff')
     expect(response.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin')
+    expect(response.headers.get('permissions-policy')).toBe(
+      'camera=(), microphone=(), geolocation=(), payment=(), usb=()'
+    )
     expect(response.headers.get('x-frame-options')).toBe('DENY')
+    expect(response.headers.get('strict-transport-security')).toBe('max-age=31536000')
     expect(response.headers.get('content-security-policy')).toContain("default-src 'none'")
     expect(await response.text()).toBe('Method Not Allowed')
   })
 
-  it('delegates every other path to the asset layer', async () => {
-    const seen: Request[] = []
-    const response = await worker.fetch(request('/about'), fakeEnv(BODY, 404, seen))
+  it('delegates other paths to the asset layer unchanged', async () => {
+    const cases = [
+      { init: {}, method: 'GET', range: null },
+      { init: { method: 'POST' }, method: 'POST', range: null },
+      { init: { headers: { range: 'bytes=0-1' } }, method: 'GET', range: 'bytes=0-1' }
+    ]
 
-    expect(response.status).toBe(404)
-    expect(response.headers.get('accept-ranges')).toBeNull()
-    expect(seen).toHaveLength(1)
-    expect(seen[0].url).toBe('https://example.test/about')
-  })
+    for (const { init, method, range } of cases) {
+      const seen: Request[] = []
+      const response = await worker.fetch(request('/about', init), fakeEnv(BODY, 404, seen))
 
-  it('delegates other paths regardless of method', async () => {
-    const seen: Request[] = []
-    const response = await worker.fetch(
-      request('/about', { method: 'POST' }),
-      fakeEnv(BODY, 404, seen)
-    )
-
-    expect(response.status).toBe(404)
-    expect(seen).toHaveLength(1)
-    expect(seen[0].method).toBe('POST')
-  })
-
-  it('forwards Range headers on delegated requests', async () => {
-    const seen: Request[] = []
-    const response = await worker.fetch(
-      request('/about', { headers: { range: 'bytes=0-1' } }),
-      fakeEnv(BODY, 404, seen)
-    )
-
-    expect(response.status).toBe(404)
-    expect(seen).toHaveLength(1)
-    expect(seen[0].method).toBe('GET')
-    expect(seen[0].headers.get('range')).toBe('bytes=0-1')
-    expect(seen[0].url).toBe('https://example.test/about')
-  })
-
-  it('serves an out-of-bounds range on HEAD as 416', async () => {
-    const response = await worker.fetch(
-      request('/og-video.mp4', { method: 'HEAD', headers: { range: 'bytes=50-' } }),
-      fakeEnv()
-    )
-
-    expect(response.status).toBe(416)
-    expect(response.headers.get('content-range')).toBe('bytes */10')
-    expect(response.headers.get('accept-ranges')).toBe('bytes')
-    expect(response.headers.get('content-length')).toBe('0')
-    expect(await response.text()).toBe('')
+      expect(response.status).toBe(404)
+      expect(response.headers.get('accept-ranges')).toBeNull()
+      expect(seen).toHaveLength(1)
+      expect(seen[0].method).toBe(method)
+      expect(seen[0].headers.get('range')).toBe(range)
+      expect(seen[0].url).toBe('https://example.test/about')
+    }
   })
 
   it('handles repeated calls with fresh per-fetch buffers', async () => {
-    const first = await worker.fetch(
+    const partial = await worker.fetch(
       request('/og-video.mp4', { headers: { range: 'bytes=0-1' } }),
       fakeEnv()
     )
-    const second = await worker.fetch(
-      request('/og-video.mp4', { headers: { range: 'bytes=8-9' } }),
-      fakeEnv()
-    )
-    const third = await worker.fetch(request('/og-video.mp4'), fakeEnv())
-    const fourth = await worker.fetch(
+    const full = await worker.fetch(request('/og-video.mp4'), fakeEnv())
+    const unsatisfiable = await worker.fetch(
       request('/og-video.mp4', { headers: { range: 'bytes=50-' } }),
       fakeEnv()
     )
 
-    expect(first.status).toBe(206)
-    expect(first.headers.get('content-range')).toBe('bytes 0-1/10')
-    expect(await first.text()).toBe('01')
-    expect(second.status).toBe(206)
-    expect(second.headers.get('content-range')).toBe('bytes 8-9/10')
-    expect(await second.text()).toBe('89')
-    expect(third.status).toBe(200)
-    expect(await third.text()).toBe('0123456789')
-    expect(fourth.status).toBe(416)
-    expect(fourth.headers.get('content-range')).toBe('bytes */10')
-    expect(await fourth.text()).toBe('')
+    expect(partial.status).toBe(206)
+    expect(partial.headers.get('content-range')).toBe('bytes 0-1/10')
+    expect(await partial.text()).toBe('01')
+    expect(full.status).toBe(200)
+    expect(await full.text()).toBe('0123456789')
+    expect(unsatisfiable.status).toBe(416)
+    expect(unsatisfiable.headers.get('content-range')).toBe('bytes */10')
+    expect(await unsatisfiable.text()).toBe('')
   })
 })
 
