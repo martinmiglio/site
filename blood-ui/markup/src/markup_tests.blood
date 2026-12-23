@@ -1,0 +1,236 @@
+namespace blood_ui
+
+priv const SAMPLE_DATA: str = r#"{"name":"Martin Miglio","location":"Michigan, USA","location_link":"https://maps.example/mi","summary":"Builds & ships <web> apps.","education":[{"school":"Kettering University","degree":"Bachelor's Degree in Computer Science","start_label":"2018","end_label":"2023"}],"work_groups":[{"company":"Vitable Health","link":"https://vitable.example/","badges":["Full-time"],"roles":[{"title":"Product Engineer II","start_label":"October 2026","end_label":"Present","highlights":[]},{"title":"Product Engineer I","start_label":"April 2025","end_label":"September 2026","highlights":[]}]},{"company":"Revv","link":"https://revv.example/","badges":["Contract"],"roles":[{"title":"Web Developer","start_label":"October 2024","end_label":"July 2025","highlights":["Lifted conversion & shipped pages"]}]}],"skills":[{"label":"Languages","details":"TypeScript, Python"}],"projects":[{"title":"sample.fit","href":"https://sample.fit/","tech_stack":["Side Project","TypeScript"],"description":"Music sample library."}],"social":[{"name":"Email","link":"mailto:contact@example.test","icon":"mail"},{"name":"LinkedIn","link":"https://linkedin.example/in/x","icon":"linkedin"}]}"#
+
+priv const UNSAFE_DATA: str = r#"{"name":"Unsafe","location":"Nowhere","location_link":"javascript:alert(1)","summary":"Summary","education":[],"work_groups":[{"company":"Company","link":"javascript:alert(2)","badges":[],"roles":[{"title":"Role","start_label":"2020","end_label":"2021","highlights":[]}]}],"skills":[],"projects":[{"title":"Project","href":"javascript:alert(3)","tech_stack":[],"description":"Description"}],"social":[{"name":"Bad","link":"javascript:alert(4)","icon":"mail"},{"name":"Email","link":"mailto:contact@example.test","icon":"mail"},{"name":"LinkedIn","link":"https://linkedin.example/in/x","icon":"linkedin"}]}"#
+
+test "escaping helpers match the HTML and attribute rules" {
+    let text: str = ""
+    push_html_escaped(mut text, r#"a & b < c > d " q ' s"#)
+    assert text == r#"a &amp; b &lt; c &gt; d " q ' s"#
+
+    let attr: str = ""
+    push_attr_escaped(mut attr, r#"a & b < c > d " q ' s"#)
+    assert attr == r#"a &amp; b &lt; c &gt; d &quot; q &#39; s"#
+}
+
+test "XML text escaping handles markup, quotes and invalid controls" {
+    let out: str = ""
+    push_xml_text_escaped(mut out, r#"<a href="x" title='y'>&</a>"#)
+    assert out == r#"&lt;a href=&quot;x&quot; title=&apos;y&apos;&gt;&amp;&lt;/a&gt;"#
+
+    let controls: str = ""
+    push_xml_text_escaped(mut controls, "\u{0}\u{1}\u{1f}\t\n\r")
+    assert controls == "\u{FFFD}\u{FFFD}\u{FFFD}\t\n\r"
+}
+
+test "page_of matches only the four exact document paths" {
+    assert page_of("/") is .Some(Page.Home)
+    assert page_of("/about") is .Some(Page.About)
+    assert page_of("/cv") is .Some(Page.Cv)
+    assert page_of("/404") is .Some(Page.NotFound)
+    assert page_of("/about/") is .None
+    assert page_of("/nope") is .None
+    assert page_of("") is .None
+}
+
+test "normalize_site_url trims whitespace and trailing slashes" {
+    assert normalize_site_url("  https://example.test///  ") == "https://example.test"
+    assert normalize_site_url("https://example.test/") == "https://example.test"
+    assert normalize_site_url("https://example.test") == "https://example.test"
+}
+
+test "arrow icon matches the static SVG contract" {
+    let icon: str = arrow_up_right_icon("h-6 w-6 shrink-0", "2.5").into_str()
+    assert icon == r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2.5" class="h-6 w-6 shrink-0"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>"#
+}
+
+test "social_icon_kind validates known icon names" {
+    assert social_icon_kind("mail") is .Some(SocialIcon.Mail)
+    assert social_icon_kind("instagram") is .Some(SocialIcon.Instagram)
+    assert social_icon_kind("unknown") is .None
+}
+
+test "render_document renders the home shell and metadata" {
+    let out: [u8; 32768] = [0; 32768]
+    let n: u32 = render_document(
+        "/",
+        "/assets/index.css",
+        "/assets/client.js",
+        "https://example.test/",
+        SAMPLE_DATA,
+        mut out,
+    )
+    assert n > 0
+    let html: str = std.text.from_utf8_slice(out[0..n.to_u64()]) ?? ""
+    assert std.text.starts_with(html, "<!doctype html>")
+    assert std.text.contains(html, "<title>Martin Miglio — Full-Stack Developer</title>")
+    assert std.text.contains(html, r#"<meta property="og:url" content="https://example.test/">"#)
+    assert std.text.contains(html, r#"<link rel="canonical" href="https://example.test/">"#)
+    assert std.text.contains(html, r#"<link rel="stylesheet" href="/assets/index.css">"#)
+    assert std.text.contains(html, r#"<script type="module" src="/assets/client.js"></script>"#)
+    assert std.text.contains(html, r#"id="capsules-stage""#)
+    assert std.text.contains(html, r#"class="capsules-pill capsules-pill--top""#)
+    assert !std.text.contains(html, r#"<canvas"#)
+    assert !std.text.contains(html, "/blood/host.js")
+    assert std.text.contains(html, r#"<div id="route-content" data-route="/" class="route-content min-h-full"></div>"#)
+    assert std.text.contains(html, r#"<span>Email</span>"#)
+    assert std.text.contains(html, r#"href="mailto:contact@example.test""#)
+    assert std.text.contains(html, r#"href="https://linkedin.example/in/x""#)
+    assert std.text.contains(html, "data-umami-event=\"Contact Menu Social Link Clicked: Email\"")
+    assert std.text.contains(html, r#"<script type="application/ld+json">"#)
+    assert std.text.contains(html, r#""@type":"VideoObject""#)
+    assert std.text.contains(html, r#""contentUrl":"https://example.test/og-video.mp4?v1""#)
+    assert std.text.contains(html, r#"data-domains="martinmiglio.dev,www.martinmiglio.dev""#)
+    assert std.text.contains(html, "https://analytics.martinmiglio.dev/recorder.js")
+    assert std.text.contains(html, r#"target="_blank" rel="noopener noreferrer""#)
+}
+
+test "render_document omits analytics scripts on 404" {
+    let out: [u8; 32768] = [0; 32768]
+    let n: u32 = render_document("/404", "", "", "https://example.test", SAMPLE_DATA, mut out)
+    assert n > 0
+    let html: str = std.text.from_utf8_slice(out[0..n.to_u64()]) ?? ""
+    assert !std.text.contains(html, "analytics.martinmiglio.dev/script.js")
+    assert !std.text.contains(html, "analytics.martinmiglio.dev/recorder.js")
+}
+
+test "render_document blocks unsafe URL schemes in site data" {
+    let out: [u8; 32768] = [0; 32768]
+    let home_n: u32 = render_document("/", "", "", "https://example.test", UNSAFE_DATA, mut out)
+    assert home_n > 0
+    let home: str = std.text.from_utf8_slice(out[0..home_n.to_u64()]) ?? ""
+    assert std.text.contains(home, r#"href="about:invalid#blocked""#)
+    assert !std.text.contains(home, r#"href="javascript:"#)
+    assert std.text.contains(home, r#"href="mailto:contact@example.test""#)
+    assert std.text.contains(home, r#"href="https://linkedin.example/in/x""#)
+
+    let about_n: u32 = render_document("/about", "", "", "https://example.test", UNSAFE_DATA, mut out)
+    assert about_n > 0
+    let about: str = std.text.from_utf8_slice(out[0..about_n.to_u64()]) ?? ""
+    assert std.text.contains(about, r#"href="about:invalid#blocked""#)
+    assert !std.text.contains(about, r#"href="javascript:"#)
+
+    let cv_n: u32 = render_document("/cv", "", "", "https://example.test", UNSAFE_DATA, mut out)
+    assert cv_n > 0
+    let cv: str = std.text.from_utf8_slice(out[0..cv_n.to_u64()]) ?? ""
+    assert std.text.contains(cv, r#"href="about:invalid#blocked""#)
+    assert !std.text.contains(cv, r#"href="javascript:"#)
+}
+
+test "render_document renders about and grouped CV content with escaped text" {
+    let out: [u8; 32768] = [0; 32768]
+    let about_n: u32 = render_document(
+        "/about",
+        "",
+        "",
+        "https://example.test",
+        SAMPLE_DATA,
+        mut out,
+    )
+    assert about_n > 0
+    let about: str = std.text.from_utf8_slice(out[0..about_n.to_u64()]) ?? ""
+    assert std.text.contains(about, ">ABOUT</h1>")
+    assert std.text.contains(about, ">Builds &amp; ships &lt;web&gt; apps.</p>")
+    assert std.text.contains(about, r#"<link rel="canonical" href="https://example.test/about">"#)
+    assert !std.text.contains(about, r#"<link rel="stylesheet""#)
+    assert !std.text.contains(about, "application/ld+json")
+    assert std.text.contains(about, r#"target="_blank" rel="noopener noreferrer""#)
+
+    let cv_n: u32 = render_document(
+        "/cv",
+        "",
+        "",
+        "https://example.test",
+        SAMPLE_DATA,
+        mut out,
+    )
+    assert cv_n > 0
+    let cv: str = std.text.from_utf8_slice(out[0..cv_n.to_u64()]) ?? ""
+    assert std.text.contains(cv, ">EXPERIENCE</h1>")
+    assert std.text.contains(cv, "Product Engineer II")
+    assert std.text.contains(cv, "Product Engineer I")
+    assert std.text.contains(cv, "October 2026 - Present")
+    assert std.text.contains(cv, "Lifted conversion &amp; shipped pages")
+    assert std.text.contains(cv, "CV Company - Vitable Health Link Clicked")
+    assert std.text.contains(cv, "Bachelor's Degree in Computer Science")
+    assert std.text.contains(cv, "CV Project - sample.fit Link Clicked")
+    assert std.text.contains(cv, r#"href="/resume.pdf" download="Martin_Miglio_Resume.pdf""#)
+    assert std.text.contains(cv, r#"target="_blank" rel="noopener noreferrer""#)
+}
+
+test "render_document renders 404 metadata without shell or canonical" {
+    let out: [u8; 32768] = [0; 32768]
+    let n: u32 = render_document("/404", "", "", "https://example.test", SAMPLE_DATA, mut out)
+    assert n > 0
+    let html: str = std.text.from_utf8_slice(out[0..n.to_u64()]) ?? ""
+    assert std.text.contains(html, "<title>Page Not Found | Martin Miglio</title>")
+    assert std.text.contains(html, r#"<meta name="robots" content="noindex">"#)
+    assert !std.text.contains(html, r#"<link rel="canonical""#)
+    assert !std.text.contains(html, r#"id="home-left""#)
+    assert std.text.contains(html, r#"data-nav-state="home""#)
+    assert !std.text.contains(html, "application/ld+json")
+}
+
+test "render_document escapes hostile site URLs in JSON-LD" {
+    let out: [u8; 32768] = [0; 32768]
+    let hostile: str = "https://example.test/\"></script>\\\n\u{1}"
+    let n: u32 = render_document("/", "", "", hostile, SAMPLE_DATA, mut out)
+    assert n > 0
+    let html: str = std.text.from_utf8_slice(out[0..n.to_u64()]) ?? ""
+    assert std.text.contains(html, r##""url":"https://example.test/\">\u003c/script>\\\n\u0001/""##)
+    // script.js, recorder.js and JSON-LD: no extra raw `</script>` from the URL.
+    assert std.text.split(html, "</script>").len() == 4
+}
+
+test "render_document returns zero for unknown paths, bad JSON, bad UTF-8 and overflow" {
+    let out: [u8; 32768] = [0; 32768]
+    assert render_document("/about/", "", "", "https://example.test", SAMPLE_DATA, mut out) == 0
+    assert render_document("/", "", "", "https://example.test", "{", mut out) == 0
+
+    let bad_utf8: [u8; 2] = [0xc3, 0x28]
+    assert render_document(bad_utf8, "", "", "https://example.test", SAMPLE_DATA, mut out) == 0
+    assert render_document("/", "", "", bad_utf8, SAMPLE_DATA, mut out) == 0
+
+    let small: [u8; 8] = [0; 8]
+    assert render_document("/", "", "", "https://example.test", SAMPLE_DATA, mut small) == 0
+}
+
+test "render_sitemap lists the three indexable routes and escapes the origin" {
+    let out: [u8; 4096] = [0; 4096]
+    let n: u32 = render_sitemap("https://example.test/", mut out)
+    assert n > 0
+    let xml: str = std.text.from_utf8_slice(out[0..n.to_u64()]) ?? ""
+    assert std.text.starts_with(xml, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
+    assert std.text.contains(xml, "<loc>https://example.test/</loc>")
+    assert std.text.contains(xml, "<loc>https://example.test/about</loc>")
+    assert std.text.contains(xml, "<loc>https://example.test/cv</loc>")
+    assert !std.text.contains(xml, "404")
+
+    let escaped_n: u32 = render_sitemap("https://example.test/a&b", mut out)
+    assert escaped_n > 0
+    let escaped: str = std.text.from_utf8_slice(out[0..escaped_n.to_u64()]) ?? ""
+    assert std.text.contains(escaped, "<loc>https://example.test/a&amp;b/</loc>")
+
+    let hostile_n: u32 = render_sitemap("https://example.test/a<b>&\"'\u{1}", mut out)
+    assert hostile_n > 0
+    let hostile: str = std.text.from_utf8_slice(out[0..hostile_n.to_u64()]) ?? ""
+    assert std.text.contains(hostile, "<loc>https://example.test/a&lt;b&gt;&amp;&quot;&apos;\u{FFFD}/</loc>")
+}
+
+test "render_sitemap enforces exact capacity and rejects overflow" {
+    let out: [u8; 4096] = [0; 4096]
+    let n: u32 = render_sitemap("https://example.test", mut out)
+    assert n > 0
+    let exact: [u8; 4096] = [0; 4096]
+    let exact_n: u32 = render_sitemap("https://example.test", mut exact[0..n.to_u64()])
+    assert exact_n == n
+    let small: [u8; 8] = [0; 8]
+    assert render_sitemap("https://example.test", mut small) == 0
+}
+
+test "render_sitemap rejects malformed UTF-8 site URLs" {
+    let out: [u8; 4096] = [0; 4096]
+    let bad: [u8; 2] = [0xc3, 0x28]
+    assert render_sitemap(bad, mut out) == 0
+}

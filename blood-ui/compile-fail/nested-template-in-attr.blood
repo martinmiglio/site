@@ -1,0 +1,13 @@
+// expect: template at byte
+// expect: nested template hole `child` is only allowed in element text, not attributes
+namespace blood_ui
+
+@derive(blood_ui.Template)
+@blood_ui.html("<b>x</b>")
+priv struct ChildTemplate {}
+
+@derive(blood_ui.Template)
+@blood_ui.html("<p title=\"{child}\">x</p>")
+priv struct NestedInAttr {
+    priv child: ChildTemplate
+}

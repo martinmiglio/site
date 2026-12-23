@@ -1,0 +1,9 @@
+// expect: template at byte
+// expect: unsupported hole type `u32`
+namespace blood_ui
+
+@derive(blood_ui.Template)
+@blood_ui.html("<p>{count}</p>")
+priv struct U32Hole {
+    priv count: u32
+}

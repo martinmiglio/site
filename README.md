@@ -2,7 +2,11 @@
 
 My personal site. Live at [martinmiglio.dev](https://martinmiglio.dev).
 
-TanStack Start on Cloudflare Workers via Alchemy.
+Static site on Cloudflare Workers via Alchemy. Page HTML, head/SEO tags,
+icons and `sitemap.xml` are rendered at build time by a Blood wasm template
+renderer (`blood-ui/`); the browser runs native HTML, CSS and a small TypeScript
+client for navigation, contact menu and the CSS capsule background. See
+[`blood-ui/README.md`](./blood-ui/README.md).
 
 ## Deployments
 

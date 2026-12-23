@@ -1,5 +1,7 @@
 @import 'tailwindcss';
 
+@source "../../blood-ui/markup/src/**/*.blood";
+
 @plugin "tailwindcss-animate";
 
 @layer base {
@@ -68,10 +70,11 @@
   --theme-200: #b4cd9d;
   --theme-300: #7bce5f;
   --theme-400: #25c922;
-  --theme-500: #00a824;
-  --theme-600: #188316;
-  --theme-700: #31651f;
-  --theme-800: #3a4d28;
+  /* Text/link tokens pass WCAG AA (>= 4.5:1) on --theme-50 and --theme-100. */
+  --theme-500: #006d18;
+  --theme-600: #14611a;
+  --theme-700: #23521d;
+  --theme-800: #314523;
   --theme-900: #32352c;
   --theme-950: #2e2e2e;
 
@@ -205,7 +208,7 @@
 }
 
 [data-state='closed'] > .collapsible-content {
-  animation: collapsibleSlideUp 300ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: collapsibleSlideUp 300ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 /* Radix hides the content as soon as no close animation is running, so
@@ -213,6 +216,8 @@
 @media (prefers-reduced-motion: reduce) {
   [data-state='open'] > .collapsible-content,
   [data-state='closed'] > .collapsible-content,
+  .animate-collapsible-down,
+  .animate-collapsible-up,
   .animate-slide-in-1,
   .animate-slide-in-2,
   .animate-slide-in-3,
@@ -449,9 +454,29 @@
   .capsules-stage,
   .capsules-col,
   .capsules-pill,
-  .capsules-wash {
+  .capsules-wash,
+  .animate-shine {
     animation: none;
     transition: none;
+  }
+
+  /* Keep state changes instant (hover width expansion, active scale, opacity,
+     and any future transitions) instead of animating them. */
+  *,
+  ::before,
+  ::after {
+    animation-delay: 0s !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-delay: 0s !important;
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media print {
+  .print-force-new-page {
+    break-before: page;
   }
 }
 
