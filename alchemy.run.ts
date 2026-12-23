@@ -119,6 +119,9 @@ export default Alchemy.Stack(
       command: 'bun run build',
       outdir: 'dist/client',
       main: './src/worker.ts',
+      // Alchemy's built-in rules already map `.wasm` imports to CompiledWasm;
+      // keep the worker's wasm module rule explicit.
+      rules: [{ type: 'CompiledWasm', globs: ['**/*.wasm'] }],
       env: { VITE_SITE_URL: siteUrl },
       compatibility: {
         date: '2026-12-06',

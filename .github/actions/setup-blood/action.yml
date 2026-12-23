@@ -70,3 +70,16 @@ runs:
       if: contains(inputs.build, 'markup') && steps.markup-cache.outputs.cache-hit != 'true'
       shell: bash
       run: bash blood-ui/build-ci.sh
+
+    - name: Cache Blood worker wasm
+      if: contains(inputs.build, 'worker')
+      id: worker-cache
+      uses: actions/cache@v5
+      with:
+        path: src/blood-worker/worker.wasm
+        key: blood-worker-${{ runner.os }}-${{ hashFiles('.blood-version', 'blood-worker/package.blood', 'blood-worker/src/**', 'blood-worker/build.sh', 'blood-worker/build-ci.sh') }}
+
+    - name: Build Blood worker wasm
+      if: contains(inputs.build, 'worker') && steps.worker-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: bash blood-worker/build-ci.sh

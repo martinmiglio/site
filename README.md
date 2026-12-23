@@ -7,7 +7,10 @@ icons and `sitemap.xml` are rendered at build time by a Blood wasm template
 renderer (`blood-ui/`) from the language-agnostic content in
 [`content/site.json`](./content/site.json); the browser runs native HTML, CSS
 and a small TypeScript client for navigation, contact menu and the CSS capsule
-background. See [`blood-ui/README.md`](./blood-ui/README.md).
+background. The `/og-video.mp4` Range planner is also a Blood wasm module
+behind a thin Cloudflare Worker shim. See
+[`blood-ui/README.md`](./blood-ui/README.md) and
+[`blood-worker/README.md`](./blood-worker/README.md).
 
 ## Deployments
 

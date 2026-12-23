@@ -16,6 +16,7 @@
     "**/.tanstack",
     "**/.nitro",
     "**/blood-ui/markup.wasm",
+    "**/src/blood-worker/worker.wasm",
     "**/src/blood-site/golden/**"
   ]
 }
