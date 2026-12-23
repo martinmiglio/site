@@ -4,7 +4,7 @@ Context for AI coding agents (and humans). Keep this short — code is the sourc
 
 ## What this is
 
-Personal site for Martin Miglio. Single app, not a monorepo. TanStack Start on Cloudflare Workers via Alchemy.
+Personal site for Martin Miglio. Single app, not a monorepo. Minimal Blood-driven static site (Blood WASM-rendered static HTML, Vite + Tailwind CSS, Blood WASM DOM runtime and canvas background) on Cloudflare Workers via Alchemy.
 
 ## Sources of truth (don't restate here — read these)
 
@@ -14,6 +14,7 @@ Personal site for Martin Miglio. Single app, not a monorepo. TanStack Start on C
 - App infra (stages, domains, runtime) → `alchemy.run.ts`
 - CI deploy credentials → `stacks/github.ts`
 - Deploy/CI behavior → `.github/workflows/`
+- Blood background/UI toolchain, artifacts, and ABI → `blood/README.md`, `blood-ui/README.md`
 
 ## Opinions
 

@@ -2,7 +2,12 @@
 
 My personal site. Live at [martinmiglio.dev](https://martinmiglio.dev).
 
-TanStack Start on Cloudflare Workers via Alchemy.
+Minimal Blood-driven static site: build-time HTML rendered by Blood WASM
+(`blood-ui/src/ui.blood`) with CSS via Vite + Tailwind, a Blood WASM DOM
+runtime for navigation/contact state, and a Blood WASM canvas capsule
+background. Deployed on Cloudflare Workers via Alchemy. See
+[`blood/README.md`](./blood/README.md) and [`blood-ui/README.md`](./blood-ui/README.md)
+for the pinned Blood toolchain and committed wasm artifacts.
 
 ## Deployments
 

@@ -42,9 +42,7 @@ jobs:
       - name: Test
         run: bun run test
 
-      - name: Check Blood background assets
-        env:
-          VITE_BLOOD_BG: '1'
+      - name: Check Blood assets
         run: bun run blood:check
 
       - name: Build
@@ -79,7 +77,7 @@ jobs:
           fi
           blood=false
           if printf '%s\n' "$files" |
-            grep -Eq '^(blood/|public/blood/|\.github/workflows/check\.yml$|package\.json$)'; then
+            grep -Eq '^(blood/|blood-ui/|public/blood/|public/blood-ui/|\.github/workflows/check\.yml$|package\.json$)'; then
             blood=true
           fi
           echo "blood=$blood" >> "$GITHUB_OUTPUT"
@@ -146,18 +144,23 @@ jobs:
           BLOOD_SRC: ${{ runner.temp }}/blood-src
         run: bash blood/build-ci.sh
 
-      - name: Validate Blood artifacts
+      - name: Build Blood UI wasm
         env:
-          VITE_BLOOD_BG: '1'
+          BLOOD_SRC: ${{ runner.temp }}/blood-src
+        run: bash blood-ui/build-ci.sh
+
+      - name: Validate Blood artifacts
         run: |
           set -euo pipefail
-          ls -lh public/blood
+          ls -lh public/blood public/blood-ui
           bun run blood:check
           bun -e '
-            const bytes = await Bun.file("public/blood/surface.wasm").arrayBuffer()
-            if (!WebAssembly.validate(bytes)) {
-              console.error("public/blood/surface.wasm failed WebAssembly.validate")
-              process.exit(1)
+            for (const path of ["public/blood/surface.wasm", "public/blood-ui/ui.wasm"]) {
+              const bytes = await Bun.file(path).arrayBuffer()
+              if (!WebAssembly.validate(bytes)) {
+                console.error(`${path} failed WebAssembly.validate`)
+                process.exit(1)
+              }
+              console.log(`${path} valid:`, bytes.byteLength, "bytes")
             }
-            console.log("surface.wasm valid:", bytes.byteLength, "bytes")
           '

@@ -1,10 +1,17 @@
-import { SITE_URL } from './site'
+import { getSiteUrl, normalizeSiteUrl } from './site'
 
 /**
- * Per-page SEO tags. TanStack Router merges `head` results from the root down,
- * so route-level values override the sitewide defaults in `__root.tsx`.
+ * Per-page SEO tags. The build-time renderer merges these over the sitewide
+ * defaults in the document head, so route-level values override them.
  */
 const SITE_NAME = 'Martin Miglio'
+
+export type SeoMetaTag =
+  | { title: string }
+  | { name: string; content: string }
+  | { property: string; content: string }
+
+export type SeoLinkTag = { rel: string; href: string }
 
 type PageSeoOptions = {
   /** Page title without the site name suffix. */
@@ -12,11 +19,17 @@ type PageSeoOptions = {
   description: string
   /** Root-relative route path, e.g. `/about`. */
   path: string
+  /** Canonical origin; defaults to `VITE_SITE_URL` or production. */
+  siteUrl?: string
 }
 
-export function pageSeo({ title, description, path }: PageSeoOptions) {
+export function pageSeo({ title, description, path, siteUrl }: PageSeoOptions): {
+  meta: SeoMetaTag[]
+  links: SeoLinkTag[]
+} {
   const fullTitle = path === '/' ? `${SITE_NAME} — ${title}` : `${title} | ${SITE_NAME}`
-  const url = `${SITE_URL}${path}`
+  const origin = normalizeSiteUrl(siteUrl ?? getSiteUrl())
+  const url = `${origin}${path}`
 
   return {
     meta: [

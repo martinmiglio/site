@@ -1,5 +1,7 @@
 @import 'tailwindcss';
 
+@source "../../blood-ui/src/**/*.blood";
+
 @plugin "tailwindcss-animate";
 
 @layer base {
@@ -456,7 +458,8 @@
   .capsules-stage,
   .capsules-col,
   .capsules-pill,
-  .capsules-wash {
+  .capsules-wash,
+  .animate-shine {
     animation: none;
     transition: none;
   }

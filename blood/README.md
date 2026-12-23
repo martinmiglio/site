@@ -1,17 +1,17 @@
 # Blood capsules background (spike)
 
-Experimental WebAssembly renderer for the home-page capsule background. It is
-**opt-in** and keeps the production site safe:
+Experimental WebAssembly renderer for the home-page capsule background. The
+minimal static site is Blood-driven:
 
-- Default site: the existing CSS capsules fallback renders exactly as before.
-  Nothing in `bun run build` or the deploy workflows requires Blood.
-- Preview: open any page with `?blood=1` to mount the Blood surface at runtime,
-  or build/deploy with `VITE_BLOOD_BG=1` to make it the default background.
+- Default site: the static pages render the Blood surface; there is no CSS
+  capsules fallback and `VITE_BLOOD_BG` no longer gates the build.
 - The Blood surface still uses DOM/CSS for all page text, SEO, the wash
   gradients and the right-edge mask; only the capsule columns are rendered by
   the canvas. The root wrapper stays `pointer-events: none`, `aria-hidden`, and
   fixed `inset-0`, so it adds no layout shift and does not intercept input.
   On mobile detail routes the Blood surface is hidden by CSS like the fallback.
+- The Blood UI wasm lives at `public/blood-ui/ui.wasm`; see
+  [`blood-ui/README.md`](../blood-ui/README.md).
 
 ## Committed artifacts
 
@@ -41,15 +41,15 @@ WebGPU. The background host fetches `host.js`, `window.js`, `render.js`,
 `abi.js`, `trap.js`, and `surface.wasm` (~808 KB raw / ~281 KB gzip).
 
 `blood/check.ts` also verifies that `public/blood/host.js` is byte-identical to
-`blood/host.js` whenever both exist (and always when `VITE_BLOOD_BG=1`), so a
-stale committed host copy fails the build.
+`blood/host.js`, so a stale committed host copy fails the build.
 
 Cloudflare infers `application/wasm` for `.wasm`. `alchemy.run.ts` gives
-`/blood/*` `Cache-Control: public, max-age=0, must-revalidate`: the files are
-unhashed and ABI-coupled (`host.js` ↔ runtime modules ↔ `surface.wasm`), so
-browsers must revalidate with ETag instead of holding an old cached JS file
-against a new wasm after a deploy. The site currently sets no CSP; if one is
-added, include `'wasm-unsafe-eval'` (and `'self'` for the wasm/script fetches).
+`/blood/*` and `/blood-ui/*` `Cache-Control: public, max-age=0, must-revalidate`:
+the files are unhashed and ABI-coupled (`host.js` ↔ runtime modules ↔
+`surface.wasm`, and the Blood UI runtime ↔ `ui.wasm`), so browsers must
+revalidate with ETag instead of holding an old cached JS file against a new wasm
+after a deploy. The site currently sets no CSP; if one is added, include
+`'wasm-unsafe-eval'` (and `'self'` for the wasm/script fetches).
 
 ## Pinned toolchain
 
@@ -149,25 +149,28 @@ there if that happens.
 
 ## Build/CI integration
 
-- `bun run build` runs `bun run blood:check` first. With `VITE_BLOOD_BG` unset
-  the artifact check is a no-op and the site builds the CSS fallback. With
-  `VITE_BLOOD_BG=1` it verifies `public/blood/*` exists, is non-empty, starts
+- `bun run build` runs `bun run blood:check` first. It always verifies
+  `public/blood/*` and `public/blood-ui/ui.wasm` exist, are non-empty, start
   with a valid wasm header, and that `public/blood/host.js` matches
-  `blood/host.js`, failing with a pointer to this README if not. The host
-  source/copy comparison also runs on the default build whenever both files
-  exist.
+  `blood/host.js`, failing with a pointer to the READMEs if not.
+- `vite.config.ts` runs `resumePdfPlugin()`, `staticMarkdownPlugin()`,
+  `bloodSitePlugin()`, and `tailwindcss()`. `bloodSitePlugin()` renders `/`,
+  `/about`, `/cv`, `/404.html`, and `sitemap.xml` into `dist/client` using the
+  hashed JS/CSS asset URLs from Vite's manifest, and serves the same pages in
+  dev.
 - `.github/workflows/check.yml`:
-  - `check` (ARM): unchanged site checks plus `blood:check` with
-    `VITE_BLOOD_BG=1` to make sure the committed artifacts exist and are
-    in sync.
+  - `check` (ARM): site checks plus `blood:check` to make sure the committed
+    Blood background and Blood UI artifacts exist and are in sync.
   - `changes` (ARM): computes changed paths; the Blood job runs only when
-    `blood/**`, `public/blood/**`, `.github/workflows/check.yml`, or
-    `package.json` changed (or all files on a push without a prior commit).
+    `blood/**`, `blood-ui/**`, `public/blood/**`, `public/blood-ui/**`,
+    `.github/workflows/check.yml`, or `package.json` changed (or all files on a
+    push without a prior commit).
   - `blood` (x86-64, `ubuntu-24.04`, `timeout-minutes: 30`): gated on
     `changes`, installs LLVM 23, caches/installs Blood v0.0.19, clones the
-    v0.0.19 source, runs `blood/build-ci.sh` natively, and validates
-    `public/blood/surface.wasm` with `WebAssembly.validate`. Unrelated PRs
-    skip it, while Blood changes still get a blocking build check.
+    v0.0.19 source, runs `blood/build-ci.sh` and `blood-ui/build-ci.sh`
+    natively, and validates `public/blood/surface.wasm` and
+    `public/blood-ui/ui.wasm` with `WebAssembly.validate`. Unrelated PRs skip
+    it, while Blood changes still get a blocking build check.
 - No secrets are needed for the Blood job.
 
 ## Known gaps

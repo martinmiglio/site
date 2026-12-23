@@ -1,10 +1,11 @@
-// Pre-build guard for the Blood background spike.
-// Runs on every `bun run build`; only requires artifacts when VITE_BLOOD_BG=1.
+// Pre-build guard for the Blood background and Blood UI wasm artifacts.
+// The minimal static site is Blood-driven, so both public/blood/* and
+// public/blood-ui/ui.wasm are required on every build.
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const REQUIRED = [
+const BACKGROUND_REQUIRED = [
   'surface.wasm',
   'abi.js',
   'trap.js',
@@ -16,51 +17,62 @@ const REQUIRED = [
 ]
 
 const dir = fileURLToPath(new URL('../public/blood', import.meta.url))
+const uiDir = fileURLToPath(new URL('../public/blood-ui', import.meta.url))
 const sourceHost = fileURLToPath(new URL('./host.js', import.meta.url))
 const publicHost = join(dir, 'host.js')
-const enabled = process.env.VITE_BLOOD_BG === '1'
+const uiWasm = join(uiDir, 'ui.wasm')
 
-if (enabled) {
-  const missing: string[] = []
-  let total = 0
-  for (const name of REQUIRED) {
-    try {
-      const size = statSync(join(dir, name)).size
-      if (size === 0) missing.push(name)
-      else total += size
-    } catch {
-      missing.push(name)
-    }
+const missing: string[] = []
+let total = 0
+
+for (const name of BACKGROUND_REQUIRED) {
+  try {
+    const size = statSync(join(dir, name)).size
+    if (size === 0) missing.push(`public/blood/${name}`)
+    else total += size
+  } catch {
+    missing.push(`public/blood/${name}`)
   }
-  if (missing.length > 0) {
-    console.error(
-      `[blood] VITE_BLOOD_BG=1 requires public/blood artifacts; missing: ${missing.join(', ')}`
-    )
-    console.error('[blood] Build them with `bun run build:blood` (see blood/README.md).')
+}
+
+try {
+  const size = statSync(uiWasm).size
+  if (size === 0) missing.push('public/blood-ui/ui.wasm')
+  else total += size
+} catch {
+  missing.push('public/blood-ui/ui.wasm')
+}
+
+if (missing.length > 0) {
+  console.error(`[blood] missing Blood artifacts: ${missing.join(', ')}`)
+  console.error(
+    '[blood] Build public/blood with `bun run build:blood` and public/blood-ui/ui.wasm with `blood-ui/build-ci.sh` (see blood/README.md and blood-ui/README.md).'
+  )
+  process.exit(1)
+}
+
+for (const [label, path] of [
+  ['public/blood/surface.wasm', join(dir, 'surface.wasm')],
+  ['public/blood-ui/ui.wasm', uiWasm]
+] as const) {
+  if (!WebAssembly.validate(readFileSync(path))) {
+    console.error(`[blood] ${label} is not a valid WebAssembly module`)
     process.exit(1)
   }
-  const wasm = readFileSync(join(dir, 'surface.wasm'))
-  if (wasm.subarray(0, 4).toString('hex') !== '0061736d') {
-    console.error('[blood] public/blood/surface.wasm is not a WebAssembly module')
-    process.exit(1)
-  }
-  console.log(`[blood] VITE_BLOOD_BG=1: public/blood ready (${total} bytes)`)
 }
 
 // `blood/host.js` is the source of truth and build.sh copies it verbatim into
 // public/blood/, so catch a stale committed copy instead of silently serving
-// an older host. Compare whenever both exist; require both when Blood is on.
-if (enabled || (existsSync(sourceHost) && existsSync(publicHost))) {
-  if (!existsSync(sourceHost) || !existsSync(publicHost)) {
-    console.error('[blood] blood/host.js and public/blood/host.js must both exist')
-    process.exit(1)
-  }
-  const sourceBytes = readFileSync(sourceHost)
-  const publicBytes = readFileSync(publicHost)
-  if (!sourceBytes.equals(publicBytes)) {
-    console.error(
-      '[blood] public/blood/host.js is out of sync with blood/host.js; copy it or run `bun run build:blood`.'
-    )
-    process.exit(1)
-  }
+// an older host.
+if (!existsSync(sourceHost) || !existsSync(publicHost)) {
+  console.error('[blood] blood/host.js and public/blood/host.js must both exist')
+  process.exit(1)
 }
+if (!readFileSync(sourceHost).equals(readFileSync(publicHost))) {
+  console.error(
+    '[blood] public/blood/host.js is out of sync with blood/host.js; copy it or run `bun run build:blood`.'
+  )
+  process.exit(1)
+}
+
+console.log(`[blood] public/blood + public/blood-ui ready (${total} bytes)`)

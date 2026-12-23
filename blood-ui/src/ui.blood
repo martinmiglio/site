@@ -1,0 +1,227 @@
+/// Blood-owned UI state machine for the static site.
+///
+/// The module keeps no globals: `mount` boxes one `State` with `std.hot` and returns
+/// its opaque handle. Every event takes that handle, decides what should happen, and
+/// asks the JS bridge (`extern service Js`) to perform the DOM mechanics.
+namespace blood_ui
+
+const ROUTE_HOME: u32 = 0u32
+const ROUTE_ABOUT: u32 = 1u32
+const ROUTE_CV: u32 = 2u32
+const ROUTE_OTHER: u32 = 3u32
+
+const CLICK_WORDMARK: u32 = 1u32
+const CLICK_NAV: u32 = 2u32
+const CLICK_LEFT_PANE: u32 = 3u32
+const NAV_REPLACE: u32 = 1u32
+
+const KEY_ESCAPE: u32 = 1u32
+
+const TIMER_ROUTE_CLOSE: u32 = 1u32
+const TIMER_CONTACT_HIDE: u32 = 2u32
+
+const FOCUS_NONE: u32 = 0u32
+const FOCUS_READING: u32 = 1u32
+const FOCUS_WORDMARK: u32 = 2u32
+
+const ROUTE_CLOSE_MS: u32 = 140u32
+const CONTACT_HIDE_MS: u32 = 350u32
+
+@derive(Copy)
+struct State {
+    route: u32
+    shell: bool
+    contact: bool
+    leaving: bool
+    route_token: u32
+    contact_token: u32
+}
+
+extern service Js {
+    fn dom_init(route: u32) = "dom_init";
+    fn dom_contact(open: u32) = "dom_contact";
+    fn dom_contact_hide() = "dom_contact_hide";
+    fn dom_route_leaving(leaving: u32) = "dom_route_leaving";
+    fn dom_apply_route(path: [u8], focus: u32) = "dom_apply_route";
+    fn dom_push_state(path: [u8]) = "dom_push_state";
+    fn dom_replace_state(path: [u8]) = "dom_replace_state";
+    fn dom_schedule(kind: u32, ms: u32, token: u32) = "dom_schedule";
+    fn dom_reduced_motion() -> u32 = "dom_reduced_motion";
+    fn dom_reload() = "dom_reload";
+}
+
+priv fn route_of(path: [u8]) -> u32 {
+    let n = path.len()
+    if n == 0u64 { return ROUTE_OTHER }
+    let m = if n > 1u64 && path[n - 1u64] == '/' { n - 1u64 } else { n }
+    if m == 1u64 && path[0u64] == '/' { return ROUTE_HOME }
+    if m == 6u64 && path[0u64] == '/' && path[1u64] == 'a' && path[2u64] == 'b' && path[3u64] == 'o' && path[4u64] == 'u' && path[5u64] == 't' {
+        return ROUTE_ABOUT
+    }
+    if m == 3u64 && path[0u64] == '/' && path[1u64] == 'c' && path[2u64] == 'v' { return ROUTE_CV }
+    ROUTE_OTHER
+}
+
+priv fn close_home(mut st: State) -> u32 needs { Js } {
+    if st.route == ROUTE_HOME || st.leaving || !st.shell { return 0u32 }
+    st.route_token += 1u32
+    if Js.dom_reduced_motion() != 0u32 {
+        st.leaving = false
+        st.route = ROUTE_HOME
+        Js.dom_replace_state("/")
+        Js.dom_apply_route("/", FOCUS_WORDMARK)
+    } else {
+        st.leaving = true
+        Js.dom_route_leaving(1u32)
+        Js.dom_schedule(TIMER_ROUTE_CLOSE, ROUTE_CLOSE_MS, st.route_token)
+    }
+    1u32
+}
+
+priv fn navigate(mut st: State, path: [u8], target: u32, replace: bool) -> u32 needs { Js } {
+    st.route_token += 1u32
+    st.leaving = false
+    st.route = target
+    if replace { Js.dom_replace_state(path) } else { Js.dom_push_state(path) }
+    let focus = if target == ROUTE_HOME { FOCUS_NONE } else { FOCUS_READING }
+    Js.dom_apply_route(path, focus)
+    1u32
+}
+
+@export("mount")
+pub fn mount(path: [u8], shell: u32) -> u64 needs { Js } {
+    let route = route_of(path)
+    let st = State {
+        route,
+        shell: shell != 0u32,
+        contact: false,
+        leaving: false,
+        route_token: 0u32,
+        contact_token: 0u32,
+    }
+    let handle = std.hot.box_new<State>(move st)
+    if handle != 0u64 && shell != 0u32 { Js.dom_init(route) }
+    handle
+}
+
+@export("click")
+pub fn click(handle: u64, kind: u32, flags: u32, path: [u8]) -> u32 needs { Js } {
+    let .Some(st) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move st) }
+    if !st.shell { return 0u32 }
+
+    if kind == CLICK_LEFT_PANE {
+        if st.route == ROUTE_HOME || st.leaving { return 0u32 }
+        return close_home(mut st)
+    }
+
+    let target = route_of(path)
+    if target == ROUTE_OTHER { return 0u32 }
+
+    if kind == CLICK_WORDMARK {
+        if st.route == ROUTE_HOME || st.leaving { return 1u32 }
+        return close_home(mut st)
+    }
+
+    if kind == CLICK_NAV {
+        if target == st.route {
+            if st.route != ROUTE_HOME && !st.leaving { return close_home(mut st) }
+            return 1u32
+        }
+        let replace = (flags & NAV_REPLACE) != 0u32
+        return navigate(mut st, path, target, replace)
+    }
+
+    0u32
+}
+
+@export("contact_toggle")
+pub fn contact_toggle(handle: u64) -> u32 needs { Js } {
+    let .Some(st) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move st) }
+    if !st.shell { return 0u32 }
+
+    if st.contact {
+        st.contact = false
+        st.contact_token += 1u32
+        Js.dom_contact(0u32)
+        if Js.dom_reduced_motion() != 0u32 {
+            Js.dom_contact_hide()
+        } else {
+            Js.dom_schedule(TIMER_CONTACT_HIDE, CONTACT_HIDE_MS, st.contact_token)
+        }
+    } else {
+        st.contact = true
+        st.contact_token += 1u32
+        Js.dom_contact(1u32)
+    }
+    1u32
+}
+
+@export("key")
+pub fn key(handle: u64, code: u32) -> u32 needs { Js } {
+    let .Some(st) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move st) }
+    if !st.shell { return 0u32 }
+    if code != KEY_ESCAPE { return 0u32 }
+
+    if st.contact {
+        st.contact = false
+        st.contact_token += 1u32
+        Js.dom_contact(0u32)
+        if Js.dom_reduced_motion() != 0u32 {
+            Js.dom_contact_hide()
+        } else {
+            Js.dom_schedule(TIMER_CONTACT_HIDE, CONTACT_HIDE_MS, st.contact_token)
+        }
+        return 1u32
+    }
+    if st.route != ROUTE_HOME && !st.leaving { return close_home(mut st) }
+    0u32
+}
+
+@export("timer")
+pub fn timer(handle: u64, kind: u32, token: u32) -> u32 needs { Js } {
+    let .Some(st) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move st) }
+    if !st.shell { return 0u32 }
+
+    if kind == TIMER_ROUTE_CLOSE {
+        if token != st.route_token || !st.leaving { return 0u32 }
+        st.leaving = false
+        st.route = ROUTE_HOME
+        Js.dom_replace_state("/")
+        Js.dom_apply_route("/", FOCUS_WORDMARK)
+        return 1u32
+    }
+    if kind == TIMER_CONTACT_HIDE {
+        if token != st.contact_token || st.contact { return 0u32 }
+        Js.dom_contact_hide()
+        return 1u32
+    }
+    0u32
+}
+
+@export("popstate")
+pub fn popstate(handle: u64, path: [u8]) -> u32 needs { Js } {
+    let .Some(st) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move st) }
+    if !st.shell { return 0u32 }
+
+    let target = route_of(path)
+    st.route_token += 1u32
+    st.leaving = false
+    if target == ROUTE_OTHER {
+        Js.dom_reload()
+        return 1u32
+    }
+    st.route = target
+    let focus = if target == ROUTE_HOME { FOCUS_NONE } else { FOCUS_READING }
+    Js.dom_apply_route(path, focus)
+    1u32
+}
+
+@export("unmount")
+pub fn unmount(handle: u64) -> u32 {
+    if std.hot.try_box_drop<State>(handle) { 1u32 } else { 0u32 }
+}
