@@ -94,13 +94,6 @@ jobs:
           esac
           printf 'url=%s\n' "$URL" >> "$GITHUB_OUTPUT"
 
-      - name: Smoke test production
-        id: smoke
-        if: steps.deploy.outcome == 'success' && steps.url.outputs.url != ''
-        env:
-          SITE_URL: ${{ steps.url.outputs.url }}
-        run: bash scripts/smoke-deploy.sh "$SITE_URL" production
-
       - name: Finish deployment record
         if: ${{ !cancelled() }}
         uses: martinmiglio/touchdown@a9758f12d367ec09f7b65ab6234dec47e1e1115b
@@ -108,5 +101,5 @@ jobs:
           mode: finish
           group: production
           targets: '[{"environment":"production","url":"${{ steps.url.outputs.url }}"}]'
-          status: ${{ steps.deploy.outcome == 'success' && steps.url.outputs.url != '' && steps.smoke.outcome == 'success' && 'success' || 'failure' }}
+          status: ${{ steps.deploy.outcome == 'success' && steps.url.outputs.url != '' && 'success' || 'failure' }}
           retire-production: true

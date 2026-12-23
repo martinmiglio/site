@@ -22,7 +22,7 @@ All deploys run in GitHub Actions with a scoped Cloudflare API token.
 | `production` | push to `master` | `martinmiglio.dev`               |
 | `pr-<N>`     | open/sync PR     | `martin-site-pr-<N>.workers.dev` |
 
-Workflows live in `.github/workflows/`. Preview stages deploy to `workers.dev` (instant TLS, no per-PR custom-domain certs) and are torn down when the PR closes. Production uses `martinmiglio.dev` (with `www` 301-ing to the apex) when `ALLOW_CUSTOM_DOMAINS=1` is set, and disables the duplicate `workers.dev` URL in that case. Deploys run format/lint, typecheck and tests first, then smoke-test the live URL (pages, wasm content types/cache headers, security headers/CSP, and `/og-video.mp4` Range handling). The build subprocess does not receive Cloudflare credentials.
+Workflows live in `.github/workflows/`. Preview stages deploy to `workers.dev` (instant TLS, no per-PR custom-domain certs) and are torn down when the PR closes. Production uses `martinmiglio.dev` (with `www` 301-ing to the apex) when `ALLOW_CUSTOM_DOMAINS=1` is set, and disables the duplicate `workers.dev` URL in that case. Deploys run format/lint, typecheck and tests first. The build subprocess does not receive Cloudflare credentials.
 
 ## Local dev
 

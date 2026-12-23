@@ -246,11 +246,7 @@ there if that happens.
     `blood` preview package is checked/linted by `blood/build.sh`. Unrelated PRs
     skip it, while Blood changes still get a blocking build/test check.
 - `.github/workflows/deploy.yml` and `deploy-preview.yml` run format/lint,
-  typecheck and tests before deploying, then smoke-test the live URL (pages,
-  `/404`/`/nope`, wasm content types/cache headers, `/blood/host.js`, security
-  headers/CSP, and `/og-video.mp4` GET/HEAD/Range 206/416/405 plus `?v1`
-  Range). Preview smoke also checks `X-Robots-Tag: noindex`; production checks
-  it is absent.
+  typecheck and tests before deploying.
 - No secrets are needed for the Blood job.
 
 ## Known gaps
