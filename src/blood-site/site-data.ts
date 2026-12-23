@@ -4,8 +4,8 @@ import { socialBarData } from '../data/social-bar'
 
 /**
  * View-model passed to the Blood renderer as JSON. Markup lives in
- * `blood-ui/src/ui.blood`; the resume/social modules remain the single source
- * of truth for content.
+ * `blood-ui/markup/src/markup*.blood`; the resume/social modules remain the single
+ * source of truth for content.
  */
 
 const MONTH_YEAR_FORMAT = new Intl.DateTimeFormat('en-US', {
@@ -14,7 +14,8 @@ const MONTH_YEAR_FORMAT = new Intl.DateTimeFormat('en-US', {
   timeZone: 'UTC'
 })
 
-function formatMonthYear(value: string): string {
+/** `YYYY-MM` (or `YYYY`, or `present`) → human-readable label. */
+export function formatMonthYear(value: string): string {
   if (value === 'present') return 'Present'
   if (/^\d{4}$/.test(value)) return value
   return MONTH_YEAR_FORMAT.format(new Date(value))

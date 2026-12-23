@@ -5,61 +5,109 @@ namespace blood_ui
 @derive(blood_ui.Template)
 @blood_ui.html(r#"<p title="{title}">Hi {name} &amp; {count}/{neg} {#if active}on{:else}off{/if}</p>"#)
 priv struct Basic {
-    name: str
-    title: str
-    count: u64
-    neg: i64
-    active: bool
+    priv name: str
+    priv title: str
+    priv count: u64
+    priv neg: i64
+    priv active: bool
 }
 
 @derive(blood_ui.Template)
 @blood_ui.html(r#"<a href="{href}">x</a>"#)
 priv struct Link {
-    href: str
+    priv href: str
 }
 
 @derive(blood_ui.Template)
 @blood_ui.html(r#"<a href="/u/{slug}?q={query}">x</a>"#)
 priv struct UrlParts {
-    slug: str
-    query: str
+    priv slug: str
+    priv query: str
+}
+
+@derive(blood_ui.Template)
+@blood_ui.html(r#"<a href="mailto:{user}">m</a>"#)
+priv struct MailLink {
+    priv user: str
+}
+
+@derive(blood_ui.Template)
+@blood_ui.html(r#"<a href="?q={query}">q</a>"#)
+priv struct QueryLink {
+    priv query: str
+}
+
+@derive(blood_ui.Template)
+@blood_ui.html(r##"<a href="#{frag}">f</a>"##)
+priv struct FragmentLink {
+    priv frag: str
+}
+
+@derive(blood_ui.Template)
+@blood_ui.html(r#"<a href="https://example.test/{path}">p</a>"#)
+priv struct HttpsPartLink {
+    priv path: str
+}
+
+@derive(blood_ui.Template)
+@blood_ui.html(r#"<svg><use xlink:href="{href}"/></svg>"#)
+priv struct Xlink {
+    priv href: str
+}
+
+@derive(blood_ui.Template)
+@blood_ui.html(r#"<a title='{title}'>x</a>"#)
+priv struct SingleQuoted {
+    priv title: str
+}
+
+@derive(blood_ui.Template)
+@blood_ui.html(r#"<script>var x = 1;</script><p>{name}</p>"#)
+priv struct RawTextClose {
+    priv name: str
+}
+
+@derive(blood_ui.Template)
+@blood_ui.html(r#"<div data-é="{value}">x</div>"#)
+priv struct NonAsciiAttr {
+    priv value: str
 }
 
 @derive(blood_ui.Template, Copy)
 @blood_ui.html(r#"<a href="/"{#if active} aria-current="page"{/if} class="base {#if active}on{:else}off{/if}">x</a>"#)
 priv struct Nav {
-    active: bool
+    priv active: bool
 }
 
 priv struct Group {
-    name: str
-    active: bool
-    items: Vec<str>
+    priv name: str
+    priv active: bool
+    priv items: Vec<str>
 }
 
 @derive(blood_ui.Template)
 @blood_ui.html(r#"<ul>{#each groups as group}<li>{group.name}{#if group.active}<em>!</em>{/if}<ol>{#each group.items as item}<li>{item}</li>{/each}</ol></li>{/each}</ul>"#)
 priv struct GroupsPage {
-    groups: Vec<Group>
+    priv groups: Vec<Group>
 }
 
 @derive(blood_ui.Template)
 @blood_ui.html(r#"<p>{#if !hidden}<b>{label}</b>{/if}</p>"#)
 priv struct Hidden {
-    hidden: bool
-    label: str
+    priv hidden: bool
+    priv label: str
 }
 
 @derive(blood_ui.Template, Copy)
 @blood_ui.html(r#"<i>{#each nums as n}{n},{/each}</i>"#)
 priv struct Nums {
-    nums: [u64; 2]
+    priv nums: [u64; 2]
 }
 
 @derive(blood_ui.Template)
 @blood_ui.html("<span>{label}</span>")
 priv struct Badge {
-    label: str
+    priv label: str
 }
 
 @derive(blood_ui.Template)
@@ -69,39 +117,39 @@ priv struct Badge {
 </p>
 """)
 priv struct Multiline {
-    name: str
+    priv name: str
 }
 
 @derive(blood_ui.Template)
 @blood_ui.html("<p>{{a}} {x} }}</p>")
 priv struct Braces {
-    x: str
+    priv x: str
 }
 
 priv struct User {
-    name: str
+    priv name: str
 }
 
 @derive(blood_ui.Template)
 @blood_ui.html(r#"<div>{user.name}: {badge}{safe_html}</div>"#)
 priv struct Card {
-    user: User
-    badge: Badge
-    safe_html: SafeHtml
+    priv user: User
+    priv badge: Badge
+    priv safe_html: SafeHtml
 }
 
 // ── Scanner tests ───────────────────────────────────────────────────────────────────────────
 
 test "scanner tokenizes text, holes and escaped braces" {
     let nodes: Vec<TemplateNode> = scan_template("a {{b}} {name} c }}")?
-    assert nodes.len() == 3u64
+    assert nodes.len() == 3
     match nodes[0] {
         TemplateNode.Text { text } => assert text == "a {b} ",
         _ => assert false,
     }
     match nodes[1] {
         TemplateNode.Hole { path, ctx, .. } => {
-            assert path.len() == 1u64 && path[0] == "name"
+            assert path.len() == 1 && path[0] == "name"
             assert ctx is HoleContext.Text
         }
         _ => assert false,
@@ -115,7 +163,7 @@ test "scanner tokenizes text, holes and escaped braces" {
 test "scanner classifies text, attribute, URL and URL-part holes" {
     let nodes: Vec<TemplateNode> =
         scan_template(r#"<a href="{url}" title="x {label}" data-id="{id}">{name}</a>"#)?
-    assert nodes.len() == 9u64
+    assert nodes.len() == 9
     match nodes[1] {
         TemplateNode.Hole { path, ctx, .. } => {
             assert path[0] == "url" && ctx is HoleContext.AttrUrl
@@ -154,21 +202,83 @@ test "scanner classifies text, attribute, URL and URL-part holes" {
     }
 }
 
+test "scanner supports single-quoted attributes and URL attributes" {
+    let nodes: Vec<TemplateNode> =
+        scan_template(r#"<a title='{label}' href='{url}' action="{action}" formaction="{form}" poster="{poster}" cite="{cite}" data="{data}">x</a>"#)?
+    match nodes[1] {
+        TemplateNode.Hole { path, ctx, .. } => {
+            assert path[0] == "label" && ctx is HoleContext.AttrText
+        }
+        _ => assert false,
+    }
+    match nodes[3] {
+        TemplateNode.Hole { path, ctx, .. } => {
+            assert path[0] == "url" && ctx is HoleContext.AttrUrl
+        }
+        _ => assert false,
+    }
+    for idx in [5u64, 7, 9, 11, 13] {
+        match nodes[idx] {
+            TemplateNode.Hole { ctx, .. } => assert ctx is HoleContext.AttrUrl,
+            _ => assert false,
+        }
+    }
+}
+
+test "scanner allows safe mixed URL prefixes and refuses scheme-position holes" {
+    assert std.text.contains(
+        scan_error(r#"<a href="{scheme}:alert(1)">x</a>"#),
+        "mixed URL attribute `href`",
+    )
+    assert std.text.contains(
+        scan_error(r#"<a href="java{script}:alert(1)">x</a>"#),
+        "mixed URL attribute `href`",
+    )
+    assert std.text.contains(
+        scan_error(r#"<a href="{a}/{b}">x</a>"#),
+        "mixed URL attribute `href`",
+    )
+    let _ = scan_template(r#"<a href="mailto:{user}">x</a>"#)?
+    let _ = scan_template(r#"<a href="/u/{slug}">x</a>"#)?
+    let _ = scan_template(r#"<a href="?q={query}">x</a>"#)?
+    let _ = scan_template(r##"<a href="#{frag}">x</a>"##)?
+    let _ = scan_template(r#"<a href="//cdn.example.test/{path}">x</a>"#)?
+    let _ = scan_template(r#"<a href="https://example.test/{path}">x</a>"#)?
+}
+
+test "scanner refuses ping, meta refresh and unsafe URL contexts" {
+    assert std.text.contains(scan_error(r#"<a ping="{url}">x</a>"#), "unsafe attribute `ping`")
+    assert std.text.contains(scan_error(r#"<a ping="/u/{id}">x</a>"#), "unsafe attribute `ping`")
+    assert std.text.contains(
+        scan_error(r#"<meta http-equiv="refresh" content="0;url={url}">"#),
+        "meta refresh `content`",
+    )
+    assert std.text.contains(
+        scan_error(r#"<meta content="0;url={url}" http-equiv="refresh">"#),
+        "meta refresh `content`",
+    )
+    assert std.text.contains(
+        scan_error(r#"<meta content="{x}" http-equiv="refresh">"#),
+        "meta refresh `content`",
+    )
+    let _ = scan_template(r#"<meta name="description" content="{description}">"#)?
+}
+
 test "scanner builds each and if/else trees" {
     let nodes: Vec<TemplateNode> =
         scan_template("{#each xs as x}{#if x.ok}{x.name}{:else}-{/if}{/each}")?
-    assert nodes.len() == 1u64
+    assert nodes.len() == 1
     match nodes[0] {
         TemplateNode.Each { path, binder, body, .. } => {
             assert path[0] == "xs" && binder == "x"
-            assert body.len() == 1u64
+            assert body.len() == 1
             match body[0] {
                 TemplateNode.If { path, negated, then_body, else_body, .. } => {
-                    assert path.len() == 2u64 && path[0] == "x" && path[1] == "ok" && !negated
-                    assert then_body.len() == 1u64 && else_body.len() == 1u64
+                    assert path.len() == 2 && path[0] == "x" && path[1] == "ok" && !negated
+                    assert then_body.len() == 1 && else_body.len() == 1
                     match then_body[0] {
                         TemplateNode.Hole { path, .. } => {
-                            assert path.len() == 2u64 && path[0] == "x" && path[1] == "name"
+                            assert path.len() == 2 && path[0] == "x" && path[1] == "name"
                         }
                         _ => assert false,
                     }
@@ -206,6 +316,9 @@ test "scanner refuses holes and blocks in unsafe contexts" {
     assert std.text.contains(scan_error(r#"<div class={x}></div>"#), "quoted attribute")
     assert std.text.contains(scan_error(r#"<div {x}="a"></div>"#), "quoted attribute")
     assert std.text.contains(scan_error("<{tag}>"), "tag name")
+    assert std.text.contains(scan_error("</{tag}>"), "closing tag")
+    assert std.text.contains(scan_error("<!DOCTYPE {x}>"), "HTML declaration")
+    assert std.text.contains(scan_error("<?xml {x}?>"), "HTML declaration")
     assert std.text.contains(scan_error(r#"<div onclick="{x}"></div>"#), "unsafe attribute `onclick`")
     assert std.text.contains(scan_error(r#"<div ONCLICK="{x}"></div>"#), "unsafe attribute `onclick`")
     assert std.text.contains(scan_error(r#"<div style="{x}"></div>"#), "unsafe attribute `style`")
@@ -215,18 +328,60 @@ test "scanner refuses holes and blocks in unsafe contexts" {
     assert std.text.contains(scan_error("<style>{x}</style>"), "`<script>` or `<style>`")
     assert std.text.contains(scan_error("<!-- {x} -->"), "HTML comment")
     assert std.text.contains(scan_error("<script>{#if x}a{/if}</script>"), "`<script>` or `<style>`")
+    assert std.text.contains(scan_error("<!-- {#if x}a{/if} -->"), "`#if` inside an HTML comment")
     assert std.text.contains(scan_error("<script><!--<script></script>{x}</script>"), "`<!--` inside `<script>`")
     assert std.text.contains(scan_error("{#if x}<p{/if}"), "changes the HTML context")
 }
 
+test "scanner refuses blocks that change context across branches and loops" {
+    assert std.text.contains(
+        scan_error("{#if x}<p{:else}a{/if}"),
+        "`{#if ...}` branch changes the HTML context",
+    )
+    assert std.text.contains(
+        scan_error("{#if x}a{:else}<p{/if}"),
+        "`{#if ...}` branch changes the HTML context",
+    )
+    assert std.text.contains(
+        scan_error("{#each xs as x}<p{/each}"),
+        "`{#each ...}` changes the HTML context",
+    )
+    let _ = scan_template("{#if x}<p>a</p>{:else}<p>b</p>{/if}")?
+}
+
+test "scanner handles rawtext close and non-ASCII attribute names" {
+    let nodes: Vec<TemplateNode> =
+        scan_template(r#"<script>var x = "</script>";</script><p>{name}</p>"#)?
+    assert nodes.len() == 3
+    match nodes[1] {
+        TemplateNode.Hole { ctx, .. } => assert ctx is HoleContext.Text,
+        _ => assert false,
+    }
+    let non_ascii: Vec<TemplateNode> = scan_template(r#"<div data-é="{value}">x</div>"#)?
+    match non_ascii[1] {
+        TemplateNode.Hole { ctx, .. } => assert ctx is HoleContext.AttrText,
+        _ => assert false,
+    }
+}
+
 // ── Rendering tests ─────────────────────────────────────────────────────────────────────────
+
+test "Html.finish returns trusted SafeHtml for a manual writer" {
+    let out: Html = Html.new()
+    raw_markup(mut out, "<b>")
+    text(mut out, "a & b")
+    attr_text(mut out, "x")
+    raw_markup(mut out, "</b>")
+    let html: SafeHtml = Html.finish(move out)
+    assert SafeHtml.as_str(html) == "<b>a &amp; bx</b>"
+}
 
 test "render escapes text and attributes and formats numbers and bools" {
     let page: Basic = Basic {
         name: r#"A & <B> "q""#,
         title: r#"x"y&'"#,
-        count: 42u64,
-        neg: -7i64,
+        count: 42,
+        neg: -7,
         active: true,
     }
     let out: str = blood_ui.render(page).into_str()
@@ -235,8 +390,8 @@ test "render escapes text and attributes and formats numbers and bools" {
     let page2: Basic = Basic {
         name: "n",
         title: "t",
-        count: 0u64,
-        neg: 0i64,
+        count: 0,
+        neg: 0,
         active: false,
     }
     assert blood_ui.render(page2).into_str() == r#"<p title="t">Hi n &amp; 0/0 off</p>"#
@@ -246,6 +401,8 @@ test "render blocks dangerous URL schemes and allows safe ones" {
     assert blood_ui.render(Link { href: "javascript:alert(1)" }).into_str()
         == r#"<a href="about:invalid#blocked">x</a>"#
     assert blood_ui.render(Link { href: "  JaVaScRiPt:alert(1)" }).into_str()
+        == r#"<a href="about:invalid#blocked">x</a>"#
+    assert blood_ui.render(Link { href: "java\nscript:alert(1)" }).into_str()
         == r#"<a href="about:invalid#blocked">x</a>"#
     assert blood_ui.render(Link { href: "data:text/html,hi" }).into_str()
         == r#"<a href="about:invalid#blocked">x</a>"#
@@ -267,6 +424,29 @@ test "render blocks dangerous URL schemes and allows safe ones" {
 test "render percent-encodes holes mixed into URL attributes" {
     let out: str = blood_ui.render(UrlParts { slug: "a b/c?d", query: "x&y=1" }).into_str()
     assert out == r#"<a href="/u/a%20b%2Fc%3Fd?q=x%26y%3D1">x</a>"#
+
+    let special: str = blood_ui.render(UrlParts { slug: "a#é%", query: "q#é%" }).into_str()
+    assert special == r#"<a href="/u/a%23%C3%A9%25?q=q%23%C3%A9%25">x</a>"#
+}
+
+test "render accepts safe mixed URL forms" {
+    assert blood_ui.render(MailLink { user: "a@example.test" }).into_str()
+        == r#"<a href="mailto:a%40example.test">m</a>"#
+    assert blood_ui.render(QueryLink { query: "a b" }).into_str()
+        == r#"<a href="?q=a%20b">q</a>"#
+    assert blood_ui.render(FragmentLink { frag: "a b" }).into_str()
+        == r##"<a href="#a%20b">f</a>"##
+    assert blood_ui.render(HttpsPartLink { path: "a/b" }).into_str()
+        == r#"<a href="https://example.test/a%2Fb">p</a>"#
+}
+
+test "render escapes single-quoted attributes and xlink URLs" {
+    assert blood_ui.render(SingleQuoted { title: r#"a'b"c"# }).into_str()
+        == r#"<a title='a&#39;b&quot;c'>x</a>"#
+    assert blood_ui.render(Xlink { href: "javascript:alert(1)" }).into_str()
+        == r#"<svg><use xlink:href="about:invalid#blocked"/></svg>"#
+    assert blood_ui.render(Xlink { href: "https://example.test/a?b=1&c=2" }).into_str()
+        == r#"<svg><use xlink:href="https://example.test/a?b=1&amp;c=2"/></svg>"#
 }
 
 test "render allows if blocks in tag attributes and quoted values" {
@@ -292,7 +472,7 @@ test "render supports negated if and fixed-size array loops" {
     assert blood_ui.render(Hidden { hidden: false, label: "ok" }).into_str()
         == "<p><b>ok</b></p>"
     assert blood_ui.render(Hidden { hidden: true, label: "ok" }).into_str() == "<p></p>"
-    assert blood_ui.render(Nums { nums: [3u64, 4u64] }).into_str() == "<i>3,4,</i>"
+    assert blood_ui.render(Nums { nums: [3, 4] }).into_str() == "<i>3,4,</i>"
 }
 
 test "render nests Template fields and writes SafeHtml raw in text only" {
@@ -305,7 +485,10 @@ test "render nests Template fields and writes SafeHtml raw in text only" {
     assert out == "<div>Ada &amp; Co: <span>&lt;Pro&gt;</span><b>ok</b></div>"
 }
 
-test "render preserves multiline template text and literal braces" {
+test "render preserves multiline template text, literal braces and rawtext close" {
     assert blood_ui.render(Multiline { name: "Ada" }).into_str() == "<p>\n  Ada\n</p>"
     assert blood_ui.render(Braces { x: "V" }).into_str() == "<p>{a} V }</p>"
+    assert blood_ui.render(RawTextClose { name: "A & B" }).into_str()
+        == "<script>var x = 1;</script><p>A &amp; B</p>"
+    assert blood_ui.render(NonAsciiAttr { value: "ok" }).into_str() == r#"<div data-é="ok">x</div>"#
 }

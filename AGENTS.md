@@ -14,7 +14,8 @@ Personal site for Martin Miglio. Single app, not a monorepo. Minimal Blood-drive
 - App infra (stages, domains, runtime) → `alchemy.run.ts`
 - CI deploy credentials → `stacks/github.ts`
 - Deploy/CI behavior → `.github/workflows/`
-- Blood background/UI toolchain, artifacts, and ABI → `blood/README.md`, `blood-ui/README.md`
+- Blood toolchain pin → `.blood-version`
+- Blood background/UI runtime/markup/worker toolchain, artifacts, checksum manifests, and ABI → `blood/README.md`, `blood-ui/README.md`, `blood-worker/README.md`
 
 ## Opinions
 
@@ -29,6 +30,7 @@ Personal site for Martin Miglio. Single app, not a monorepo. Minimal Blood-drive
 - Deploys are CI-driven: `master` → `production`, PRs → `pr-<N>` previews (auto-destroyed on close).
 - Custom hostnames are opt-in via `WEBSITE_DOMAIN` and `WEBSITE_REDIRECTS` (production only) — and ignored unless `ALLOW_CUSTOM_DOMAINS=1`. Previews stay on `workers.dev`.
 - `bunx alchemy deploy --stage <stage>` is the manual escape hatch; production is CI-owned.
+- Blood wasm artifacts are committed and wasm is not byte-reproducible: rebuild the affected package (which updates its `*.sha256` source manifest and `blood/artifacts.sha256`) and commit sources, artifacts, and manifests together. `.stage/` is scratch only.
 
 ## Editing this doc
 

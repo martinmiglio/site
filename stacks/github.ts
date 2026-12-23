@@ -27,6 +27,22 @@ export default Alchemy.Stack(
     const { accountId } = yield* yield* Cloudflare.CloudflareEnvironment
     const accountResource = `com.cloudflare.api.account.${accountId}`
 
+    // Both production and PR previews use this token today. The zone policy
+    // (Workers Routes/DNS/Zone/Dynamic URL Redirects) is only needed for
+    // production custom domains and redirects; previews stay on workers.dev.
+    // Secrets Store Write is only needed to bootstrap the account's Alchemy
+    // state store/secrets; normal CI reads the existing store secret via an
+    // edge preview (Workers Scripts Write + Secrets Store Read). Workers Tail
+    // Read is for debugging, not deploys.
+    //
+    // A separate preview token could drop the zone policy, Workers Tail Read
+    // and (once the state store exists) Secrets Store Write, then be wired as
+    // CLOUDFLARE_PREVIEW_API_TOKEN in deploy-preview.yml/destroy-preview.yml.
+    // That is not enabled here because it has not been verified against a real
+    // preview deploy/destroy and state-store bootstrap would fail without
+    // Secrets Store Write. The build command in alchemy.run.ts scrubs all
+    // Cloudflare credential env vars from the build subprocess so PR build
+    // hooks never receive the deploy token.
     const token = yield* Cloudflare.ApiToken.AccountApiToken('CiToken', {
       name: 'martin-site-ci',
       accountId,

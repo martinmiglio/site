@@ -24,7 +24,18 @@ const DEV_ROUTES: Record<string, string> = {
   '/cv/': '/cv',
   '/cv/index.html': '/cv',
   '/404': '/404',
+  '/404/': '/404',
   '/404.html': '/404'
+}
+
+function isViteRequest(pathname: string): boolean {
+  return (
+    pathname.startsWith('/@') ||
+    pathname.startsWith('/__') ||
+    pathname === '/src' ||
+    pathname.startsWith('/src/') ||
+    pathname.startsWith('/node_modules/')
+  )
 }
 
 type ManifestEntry = {
@@ -86,7 +97,10 @@ export function bloodSitePlugin(): Plugin {
           return
         }
 
-        const pagePath = DEV_ROUTES[pathname]
+        // Extensionless unknown paths get the rendered 404 page, matching the
+        // preview server and production Worker. Module/asset requests fall through.
+        const unknownRoute = pathname !== '/' && !pathname.includes('.') && !isViteRequest(pathname)
+        const pagePath = DEV_ROUTES[pathname] ?? (unknownRoute ? '/404' : undefined)
         if (!pagePath) return next()
 
         try {

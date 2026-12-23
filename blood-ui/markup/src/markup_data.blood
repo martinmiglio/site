@@ -1,0 +1,60 @@
+/// View-model structs decoded from the build-time site-data JSON.
+namespace blood_ui
+
+@derive(std.Json)
+priv struct EducationItem {
+    priv school: str
+    priv degree: str
+    priv start_label: str
+    priv end_label: str
+}
+
+@derive(std.Json)
+priv struct WorkRole {
+    priv title: str
+    priv start_label: str
+    priv end_label: str
+    priv highlights: Vec<str>
+}
+
+@derive(std.Json)
+priv struct WorkGroup {
+    priv company: str
+    priv link: str
+    priv badges: Vec<str>
+    priv roles: Vec<WorkRole>
+}
+
+@derive(std.Json)
+priv struct SkillItem {
+    priv label: str
+    priv details: str
+}
+
+@derive(std.Json)
+priv struct ProjectItem {
+    priv title: str
+    priv href: str
+    priv tech_stack: Vec<str>
+    priv description: str
+}
+
+@derive(std.Json)
+priv struct SocialItem {
+    priv name: str
+    priv link: str
+    priv icon: str
+}
+
+@derive(std.Json)
+priv struct SiteData {
+    priv name: str
+    priv location: str
+    priv location_link: str
+    priv summary: str
+    priv education: Vec<EducationItem>
+    priv work_groups: Vec<WorkGroup>
+    priv skills: Vec<SkillItem>
+    priv projects: Vec<ProjectItem>
+    priv social: Vec<SocialItem>
+}

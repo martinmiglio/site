@@ -1,5 +1,6 @@
 Package {
     name: "preview"
+    caps: []
     deps: [
         Dep { name: "ui", source: .Path { path: "../ui" }, allow_ffi: true },
         Dep { name: "ui.web", source: .Path { path: "../ui/web" } },

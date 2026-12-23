@@ -1,0 +1,287 @@
+namespace blood_ui
+
+priv fn state_for(route: Route, shell: bool) -> State {
+    State {
+        route,
+        shell,
+        contact: .Closed,
+        phase: .Settled,
+        route_token: 0,
+        contact_token: 0
+    }
+}
+
+test "route_of recognizes the three site routes with an optional trailing slash" {
+    assert route_of("/") is .Home
+    assert route_of("/about") is .About
+    assert route_of("/about/") is .About
+    assert route_of("/cv") is .Cv
+    assert route_of("/cv/") is .Cv
+}
+
+test "route_of treats empty and unknown paths as other" {
+    assert route_of("") is .Other
+    assert route_of("/nope") is .Other
+    assert route_of("/aboutx") is .Other
+    assert route_of("/c") is .Other
+}
+
+test "mount_state emits init only when the shell is present" {
+    let (home, init) = mount_state("/", true)
+    assert home.route is .Home && home.shell && home.contact is .Closed
+    assert init == Effect.Init { route: .Home }
+
+    let (about, about_init) = mount_state("/about/", true)
+    assert about.route is .About && about_init == Effect.Init { route: .About }
+
+    let (not_found, not_found_init) = mount_state("/404", false)
+    assert not_found.route is .Other && !not_found.shell
+    assert not_found_init == Effect.None
+}
+
+test "nav click pushes or replaces and applies the route with the right focus" {
+    let st = state_for(.Home, true)
+    let fx = no_effects()
+    assert click_step(mut st, .Nav, 0, "/about", mut fx, .Full)
+    assert st.route is .About && st.phase is .Settled && st.route_token == 1
+    assert fx.count == 2
+    assert fx.items[0] == Effect.PushState { route: .About }
+    assert fx.items[1] == Effect.ApplyRoute { route: .About, focus: .Reading }
+
+    let back = state_for(.About, true)
+    let back_fx = no_effects()
+    assert click_step(mut back, .Nav, 1, "/", mut back_fx, .Full)
+    assert back.route is .Home && back.route_token == 1
+    assert back_fx.count == 2
+    assert back_fx.items[0] == Effect.ReplaceState { route: .Home }
+    assert back_fx.items[1] == Effect.ApplyRoute { route: .Home, focus: .None }
+}
+
+test "active nav link is a handled no-op and does not close the detail route" {
+    let st = state_for(.About, true)
+    let fx = no_effects()
+    assert click_step(mut st, .Nav, 0, "/about", mut fx, .Full)
+    assert st.route is .About && st.phase is .Settled && st.route_token == 0
+    assert fx.count == 0
+}
+
+test "wordmark and left pane close the detail route home, with reduced motion skipping the leave timer" {
+    let st = state_for(.About, true)
+    let fx = no_effects()
+    assert click_step(mut st, .Wordmark, 0, "", mut fx, .Full)
+    assert st.route is .About && st.phase is .Leaving && st.route_token == 1
+    assert fx.count == 2
+    assert fx.items[0] == Effect.RouteLeavingOn
+    assert fx.items[1] == Effect.Schedule { kind: .RouteClose, ms: 140, token: 1 }
+
+    let pane = state_for(.Cv, true)
+    let pane_fx = no_effects()
+    assert click_step(mut pane, .LeftPane, 0, "", mut pane_fx, .Full)
+    assert pane.phase is .Leaving && pane_fx.count == 2
+    assert pane_fx.items[0] == Effect.RouteLeavingOn
+
+    let reduced = state_for(.About, true)
+    let reduced_fx = no_effects()
+    assert click_step(mut reduced, .Wordmark, 0, "", mut reduced_fx, .Reduced)
+    assert reduced.route is .Home && reduced.phase is .Settled && reduced.route_token == 1
+    assert reduced_fx.count == 2
+    assert reduced_fx.items[0] == Effect.ReplaceState { route: .Home }
+    assert reduced_fx.items[1] == Effect.ApplyRoute { route: .Home, focus: .Wordmark }
+
+    let home = state_for(.Home, true)
+    let home_fx = no_effects()
+    assert click_step(mut home, .Wordmark, 0, "", mut home_fx, .Full)
+    assert !click_step(mut home, .LeftPane, 0, "", mut home_fx, .Full)
+    assert home_fx.count == 0
+}
+
+test "clicks while leaving do not start a second close transition" {
+    let st = state_for(.About, true)
+    st.phase = .Leaving
+    let fx = no_effects()
+    assert !click_step(mut st, .LeftPane, 0, "", mut fx, .Full)
+    assert click_step(mut st, .Wordmark, 0, "", mut fx, .Full)
+    assert click_step(mut st, .Nav, 0, "/about", mut fx, .Full)
+    assert st.phase is .Leaving && fx.count == 0
+}
+
+test "route close timer finishes home only for the current leaving token" {
+    let st = state_for(.About, true)
+    let fx = no_effects()
+    assert click_step(mut st, .Wordmark, 0, "", mut fx, .Full)
+
+    let stale_fx = no_effects()
+    assert !timer_step(mut st, .RouteClose, 0, mut stale_fx)
+    assert stale_fx.count == 0 && st.route is .About && st.phase is .Leaving
+
+    let fired_fx = no_effects()
+    assert timer_step(mut st, .RouteClose, 1, mut fired_fx)
+    assert st.route is .Home && st.phase is .Settled
+    assert fired_fx.count == 2
+    assert fired_fx.items[0] == Effect.ReplaceState { route: .Home }
+    assert fired_fx.items[1] == Effect.ApplyRoute { route: .Home, focus: .Wordmark }
+
+    let settled = state_for(.Home, true)
+    let settled_fx = no_effects()
+    assert !timer_step(mut settled, .RouteClose, 0, mut settled_fx)
+}
+
+test "navigate cancels leaving and closes an open contact menu" {
+    let st = state_for(.About, true)
+    st.phase = .Leaving
+    st.contact = .Open
+    let fx = no_effects()
+    assert click_step(mut st, .Nav, 0, "/cv", mut fx, .Full)
+    assert st.route is .Cv && st.phase is .Settled && st.contact is .Closed
+    assert st.contact_token == 1
+    assert fx.count == 5
+    assert fx.items[0] == Effect.RouteLeavingOff
+    assert fx.items[1] == Effect.Contact { state: .Closed }
+    assert fx.items[2] == Effect.Schedule { kind: .ContactHide, ms: 350, token: 1 }
+    assert fx.items[3] == Effect.PushState { route: .Cv }
+    assert fx.items[4] == Effect.ApplyRoute { route: .Cv, focus: .Reading }
+}
+
+test "contact toggle opens immediately and closes with a hide timer or reduced motion" {
+    let st = state_for(.Home, true)
+    let open_fx = no_effects()
+    assert contact_toggle_step(mut st, mut open_fx, .Full)
+    assert st.contact is .Open && st.contact_token == 1
+    assert open_fx.count == 1 && open_fx.items[0] == Effect.Contact { state: .Open }
+
+    let close_fx = no_effects()
+    assert contact_toggle_step(mut st, mut close_fx, .Full)
+    assert st.contact is .Closed && st.contact_token == 2
+    assert close_fx.count == 2
+    assert close_fx.items[0] == Effect.Contact { state: .Closed }
+    assert close_fx.items[1] == Effect.Schedule { kind: .ContactHide, ms: 350, token: 2 }
+
+    let stale_fx = no_effects()
+    assert !timer_step(mut st, .ContactHide, 1, mut stale_fx)
+    assert stale_fx.count == 0
+
+    let hide_fx = no_effects()
+    assert timer_step(mut st, .ContactHide, 2, mut hide_fx)
+    assert hide_fx.count == 1 && hide_fx.items[0] == Effect.ContactHide
+
+    let reduced = state_for(.Home, true)
+    let reduced_open = no_effects()
+    assert contact_toggle_step(mut reduced, mut reduced_open, .Full)
+    let reduced_close = no_effects()
+    assert contact_toggle_step(mut reduced, mut reduced_close, .Reduced)
+    assert reduced_close.count == 2
+    assert reduced_close.items[0] == Effect.Contact { state: .Closed }
+    assert reduced_close.items[1] == Effect.ContactHide
+}
+
+test "contact hide timer is ignored while the contact is open or the shell is absent" {
+    let st = state_for(.Home, true)
+    let fx = no_effects()
+    assert contact_toggle_step(mut st, mut fx, .Full)
+    let hide_fx = no_effects()
+    assert !timer_step(mut st, .ContactHide, 1, mut hide_fx)
+    assert hide_fx.count == 0
+
+    let no_shell = state_for(.Home, false)
+    let no_shell_fx = no_effects()
+    assert !timer_step(mut no_shell, .ContactHide, 0, mut no_shell_fx)
+}
+
+test "Escape closes contact first, then closes the detail route" {
+    let st = state_for(.About, true)
+    let open_fx = no_effects()
+    assert contact_toggle_step(mut st, mut open_fx, .Full)
+
+    let contact_fx = no_effects()
+    assert key_step(mut st, .Escape, mut contact_fx, .Full)
+    assert st.contact is .Closed && st.route is .About && st.phase is .Settled
+    assert contact_fx.count == 2
+    assert contact_fx.items[0] == Effect.Contact { state: .Closed }
+
+    let route_fx = no_effects()
+    assert key_step(mut st, .Escape, mut route_fx, .Full)
+    assert st.route is .About && st.phase is .Leaving
+    assert route_fx.count == 2 && route_fx.items[0] == Effect.RouteLeavingOn
+}
+
+test "Escape is unhandled for other keys, home with closed contact, and leaving routes" {
+    let st = state_for(.About, true)
+    let fx = no_effects()
+    assert !key_step(mut st, .Other, mut fx, .Full)
+    assert fx.count == 0
+
+    let home = state_for(.Home, true)
+    let home_fx = no_effects()
+    assert !key_step(mut home, .Escape, mut home_fx, .Full)
+
+    let leaving = state_for(.About, true)
+    leaving.phase = .Leaving
+    let leaving_fx = no_effects()
+    assert !key_step(mut leaving, .Escape, mut leaving_fx, .Full)
+}
+
+test "popstate applies known routes, cancels leaving, closes contact, and reloads unknown paths" {
+    let st = state_for(.About, true)
+    let cv_fx = no_effects()
+    assert popstate_step(mut st, "/cv", mut cv_fx, .Full)
+    assert st.route is .Cv && st.route_token == 1
+    assert cv_fx.count == 1 && cv_fx.items[0] == Effect.ApplyRoute { route: .Cv, focus: .Reading }
+
+    let home_fx = no_effects()
+    assert popstate_step(mut st, "/", mut home_fx, .Full)
+    assert st.route is .Home
+    assert home_fx.count == 1 && home_fx.items[0] == Effect.ApplyRoute { route: .Home, focus: .None }
+
+    let unknown_fx = no_effects()
+    assert popstate_step(mut st, "/nope", mut unknown_fx, .Full)
+    assert unknown_fx.count == 1 && unknown_fx.items[0] == Effect.Reload
+
+    let cancelling = state_for(.About, true)
+    cancelling.phase = .Leaving
+    cancelling.contact = .Open
+    let cancelling_fx = no_effects()
+    assert popstate_step(mut cancelling, "/cv", mut cancelling_fx, .Full)
+    assert cancelling.route is .Cv && cancelling.phase is .Settled && cancelling.contact is .Closed
+    assert cancelling_fx.count == 4
+    assert cancelling_fx.items[0] == Effect.RouteLeavingOff
+    assert cancelling_fx.items[1] == Effect.Contact { state: .Closed }
+    assert cancelling_fx.items[2] == Effect.Schedule { kind: .ContactHide, ms: 350, token: 1 }
+    assert cancelling_fx.items[3] == Effect.ApplyRoute { route: .Cv, focus: .Reading }
+}
+
+test "shell-less events are handled as no-ops without effects" {
+    let st = state_for(.About, false)
+    let fx = no_effects()
+    assert !click_step(mut st, .Wordmark, 0, "", mut fx, .Full)
+    assert !click_step(mut st, .Nav, 0, "/cv", mut fx, .Full)
+    assert !contact_toggle_step(mut st, mut fx, .Full)
+    assert !key_step(mut st, .Escape, mut fx, .Full)
+    assert !timer_step(mut st, .RouteClose, 0, mut fx)
+    assert !timer_step(mut st, .ContactHide, 0, mut fx)
+    assert !popstate_step(mut st, "/cv", mut fx, .Full)
+    assert fx.count == 0 && st.route is .About && st.phase is .Settled && st.contact is .Closed
+}
+
+test "token increments wrap instead of trapping on overflow" {
+    let st = state_for(.Home, true)
+    st.contact_token = std.u32.MAX
+    let fx = no_effects()
+    assert contact_toggle_step(mut st, mut fx, .Full)
+    assert st.contact_token == 0
+
+    let detail = state_for(.About, true)
+    detail.route_token = std.u32.MAX
+    let detail_fx = no_effects()
+    assert click_step(mut detail, .Wordmark, 0, "", mut detail_fx, .Full)
+    assert detail.route_token == 0
+    assert detail_fx.items[1] == Effect.Schedule { kind: .RouteClose, ms: 140, token: 0 }
+}
+
+test "unmount drops a boxed state once and rejects invalid handles" {
+    let (st, _) = mount_state("/", true)
+    let handle = std.hot.box_new<State>(move st)
+    assert handle != 0
+    assert unmount(handle) == 1
+    assert unmount(handle) == 0
+    assert unmount(0) == 0
+}

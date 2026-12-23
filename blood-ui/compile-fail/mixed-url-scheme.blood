@@ -1,0 +1,9 @@
+// expect: template at byte
+// expect: mixed URL attribute `href` needs a safe static prefix
+namespace blood_ui
+
+@derive(blood_ui.Template)
+@blood_ui.html("<a href=\"{scheme}:alert(1)\">x</a>")
+priv struct MixedUrlScheme {
+    priv scheme: str
+}

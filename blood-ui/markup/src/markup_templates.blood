@@ -23,7 +23,7 @@ namespace blood_ui
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
     <meta property="og:image:alt" content="Martin Miglio, Product Engineer, beside seven green capsule columns">
-    <meta property="og:type" content="video.other">{#if show_canonical}
+    <meta property="og:type" content="video.other">{#if !is_not_found}
     <meta property="og:url" content="{page_url}">{/if}
     <meta property="og:video" content="{video_url}">
     <meta property="og:video:url" content="{video_url}">
@@ -39,25 +39,24 @@ namespace blood_ui
     <meta name="robots" content="noindex">{/if}
     <link rel="icon" href="/favicon.ico?v1">
     <link rel="preconnect" href="https://analytics.martinmiglio.dev">{#if has_css}
-    <link rel="stylesheet" href="{css_href}">{/if}{#if show_canonical}
+    <link rel="stylesheet" href="{css_href}">{/if}{#if !is_not_found}
     <link rel="canonical" href="{page_url}">{/if}{#if is_home}
-    {video_object}{/if}
+    {video_object}{/if}{#if !is_not_found}
     <script async src="https://analytics.martinmiglio.dev/script.js" data-website-id="6b71e8bb-208f-4cce-a1a7-10802153c6cc" data-domains="martinmiglio.dev,www.martinmiglio.dev"></script>
-    <script defer src="https://analytics.martinmiglio.dev/recorder.js" data-website-id="6b71e8bb-208f-4cce-a1a7-10802153c6cc"></script>"#)
+    <script defer src="https://analytics.martinmiglio.dev/recorder.js" data-website-id="6b71e8bb-208f-4cce-a1a7-10802153c6cc" data-domains="martinmiglio.dev,www.martinmiglio.dev"></script>{/if}"#)
 priv struct HeadTemplate {
-    title: str
-    description: str
-    og_title: str
-    og_description: str
-    page_url: str
-    image_url: str
-    video_url: str
-    css_href: str
-    is_not_found: bool
-    show_canonical: bool
-    has_css: bool
-    is_home: bool
-    video_object: SafeHtml
+    priv title: str
+    priv description: str
+    priv og_title: str
+    priv og_description: str
+    priv page_url: str
+    priv image_url: str
+    priv video_url: str
+    priv css_href: str
+    priv is_not_found: bool
+    priv has_css: bool
+    priv is_home: bool
+    priv video_object: SafeHtml
 }
 
 @derive(blood_ui.Template, Copy)
@@ -67,7 +66,7 @@ priv struct HeadTemplate {
       <div class="capsules-wash capsules-wash--mobile md:hidden"></div>
     </div>"#)
 priv struct BackgroundTemplate {
-    is_detail: bool
+    priv is_detail: bool
 }
 
 @derive(blood_ui.Template)
@@ -85,27 +84,27 @@ priv struct BackgroundTemplate {
 </html>
 "#)
 priv struct DocumentTemplate {
-    head: HeadTemplate
-    background: BackgroundTemplate
-    page: SafeHtml
-    has_script: bool
-    script_src: str
+    priv head: HeadTemplate
+    priv background: BackgroundTemplate
+    priv page: SafeHtml
+    priv has_script: bool
+    priv script_src: str
 }
 
 // ── Shared partials ─────────────────────────────────────────────────────────────────────────
 
 priv struct SocialLinkItem {
-    name: str
-    link: str
-    icon_html: SafeHtml
-    has_prev: bool
+    priv name: str
+    priv link: str
+    priv icon_html: SafeHtml
+    priv has_prev: bool
 }
 
 @derive(blood_ui.Template)
 @blood_ui.html(r#"{#each links as link}{#if link.has_prev}
             {/if}<a href="{link.link}" target="_blank" rel="noopener noreferrer" aria-label="{link.name} {link.link}" data-umami-event="Contact Menu Social Link Clicked: {link.name}" class="flex w-fit items-center gap-3 font-medium text-lg text-theme-600 transition-colors duration-200 hover:text-theme-500">{link.icon_html}<span>{link.name}</span></a>{/each}"#)
 priv struct SocialLinksTemplate {
-    links: Vec<SocialLinkItem>
+    priv links: Vec<SocialLinkItem>
 }
 
 @derive(blood_ui.Template)
@@ -120,16 +119,16 @@ priv struct SocialLinksTemplate {
         </div>
       </div>"#)
 priv struct ContactMenuTemplate {
-    social_links: SocialLinksTemplate
+    priv social_links: SocialLinksTemplate
 }
 
 @derive(blood_ui.Template)
 @blood_ui.html(r#"<a href="{to}" data-nav-link="{to}"{#if active} aria-current="page"{/if} class="w-fit text-left font-bold text-2xl transition-colors duration-200 hover:text-theme-500 {#if active}text-theme-500{:else}text-theme-700{/if}" data-umami-event="{event}">{label}</a>"#)
 priv struct NavLinkTemplate {
-    to: str
-    label: str
-    event: str
-    active: bool
+    priv to: str
+    priv label: str
+    priv event: str
+    priv active: bool
 }
 
 @derive(blood_ui.Template)
@@ -137,7 +136,7 @@ priv struct NavLinkTemplate {
       <a href="/" data-nav-link="/" data-nav-replace="true" data-umami-event="Back to Home Clicked" aria-label="Back to Home" class="pebble group flex h-12 w-12 items-center overflow-hidden rounded-full pr-4 pl-[14px] font-semibold text-[12px] text-theme-800 uppercase tracking-[0.22em] outline-none transition-[width,transform] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] hover:w-36 focus-visible:w-36 active:scale-[0.96]">{arrow_icon}<span class="ml-4 whitespace-nowrap opacity-0 transition-opacity duration-300 delay-100 group-hover:opacity-100 group-focus-visible:opacity-100">Home</span></a>
     </div>"#)
 priv struct StickyBackButtonTemplate {
-    arrow_icon: SafeHtml
+    priv arrow_icon: SafeHtml
 }
 
 @derive(blood_ui.Template)
@@ -145,34 +144,34 @@ priv struct StickyBackButtonTemplate {
       <a href="/resume.pdf" download="Martin_Miglio_Resume.pdf" data-umami-event="Resume Downloaded" aria-label="Download Resume" class="pebble pointer-events-auto group flex h-12 w-12 flex-row-reverse items-center overflow-hidden rounded-full pr-[14px] pl-4 font-semibold text-[12px] text-theme-800 uppercase tracking-[0.22em] outline-none transition-[width,transform] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] hover:w-40 focus-visible:w-40 active:scale-[0.96]">{download_icon}<span class="mr-4 whitespace-nowrap opacity-0 transition-opacity duration-300 delay-100 group-hover:opacity-100 group-focus-visible:opacity-100">Resume</span></a>
     </div>"#)
 priv struct StickyDownloadButtonTemplate {
-    download_icon: SafeHtml
+    priv download_icon: SafeHtml
 }
 
 @derive(blood_ui.Template)
 @blood_ui.html(r#"<div class="font-medium text-sm text-theme-600 tabular-nums">{start_label} - {end_label}</div>"#)
 priv struct DateRangeTemplate {
-    start_label: str
-    end_label: str
+    priv start_label: str
+    priv end_label: str
 }
 
 @derive(blood_ui.Template)
 @blood_ui.html(r#"<a class="transition-colors duration-200 hover:text-theme-500" href="{link}" data-umami-event="CV Company - {company} Link Clicked">{company}</a>"#)
 priv struct CompanyHeadingTemplate {
-    company: str
-    link: str
+    priv company: str
+    priv link: str
 }
 
 @derive(blood_ui.Template)
 @blood_ui.html(r#"{#each labels as label}<div class="inline-flex items-center rounded-md border border-transparent bg-secondary px-2 py-1 font-medium text-xs text-secondary-foreground transition-colors hover:bg-secondary/80 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2">{label}</div>{/each}"#)
 priv struct BadgesTemplate {
-    labels: Vec<str>
+    priv labels: Vec<str>
 }
 
 @derive(blood_ui.Template)
 @blood_ui.html(r#"{#if has_highlights}<ul class="mt-1 list-disc space-y-1 pl-5">{#each items as item}<li>{item}</li>{/each}</ul>{/if}"#)
 priv struct HighlightsTemplate {
-    has_highlights: bool
-    items: Vec<str>
+    priv has_highlights: bool
+    priv items: Vec<str>
 }
 
 // ── CV cards ────────────────────────────────────────────────────────────────────────────────
@@ -189,24 +188,23 @@ priv struct HighlightsTemplate {
             {date_range}
           </div>
         </div>
-        <div class="flex flex-wrap gap-2 border-theme-300 pb-4 {#if has_highlights}border-b{/if}">{badges}</div>
+        <div class="flex flex-wrap gap-2 border-theme-300 pb-4 {#if highlights.has_highlights}border-b{/if}">{badges}</div>
       </div>
       <div class="px-0 pt-2 pb-6 text-theme-600 leading-relaxed">{highlights}</div>
     </div>"#)
 priv struct RoleCardTemplate {
-    company_heading: CompanyHeadingTemplate
-    title: str
-    date_range: DateRangeTemplate
-    has_highlights: bool
-    badges: BadgesTemplate
-    highlights: HighlightsTemplate
+    priv company_heading: CompanyHeadingTemplate
+    priv title: str
+    priv date_range: DateRangeTemplate
+    priv badges: BadgesTemplate
+    priv highlights: HighlightsTemplate
 }
 
 priv struct RoleEntryItem {
-    has_prev: bool
-    title: str
-    date_range: DateRangeTemplate
-    highlights: HighlightsTemplate
+    priv has_prev: bool
+    priv title: str
+    priv date_range: DateRangeTemplate
+    priv highlights: HighlightsTemplate
 }
 
 @derive(blood_ui.Template)
@@ -229,9 +227,9 @@ priv struct RoleEntryItem {
       </div>
     </div>"#)
 priv struct CompanyGroupCardTemplate {
-    company_heading: CompanyHeadingTemplate
-    badges: BadgesTemplate
-    roles: Vec<RoleEntryItem>
+    priv company_heading: CompanyHeadingTemplate
+    priv badges: BadgesTemplate
+    priv roles: Vec<RoleEntryItem>
 }
 
 @derive(blood_ui.Template)
@@ -246,11 +244,11 @@ priv struct CompanyGroupCardTemplate {
           <div class="px-0 pt-2 pb-6 font-medium text-lg text-theme-600">{degree}</div>
         </div>"#)
 priv struct EducationCardTemplate {
-    has_prev: bool
-    school: str
-    degree: str
-    start_label: str
-    end_label: str
+    priv has_prev: bool
+    priv school: str
+    priv degree: str
+    priv start_label: str
+    priv end_label: str
 }
 
 @derive(blood_ui.Template)
@@ -260,9 +258,9 @@ priv struct EducationCardTemplate {
             <dd class="text-theme-600">{details}</dd>
           </div>"#)
 priv struct SkillCardTemplate {
-    has_prev: bool
-    label: str
-    details: str
+    priv has_prev: bool
+    priv label: str
+    priv details: str
 }
 
 @derive(blood_ui.Template)
@@ -270,18 +268,18 @@ priv struct SkillCardTemplate {
           {/if}<div class="rounded-lg border border-theme-200 bg-theme-50 p-4 text-card-foreground shadow sm:p-6">
           <div class="flex flex-col space-y-1.5 px-0 pt-6 pb-4">
             <h3 class="mb-2 font-bold text-lg text-theme-800">
-              <a class="transition-colors duration-200 hover:text-theme-500" href="{href}" target="_blank" data-umami-event="CV Project - {title} Link Clicked">{title}</a>
+              <a class="transition-colors duration-200 hover:text-theme-500" href="{href}" target="_blank" rel="noopener noreferrer" data-umami-event="CV Project - {title} Link Clicked">{title}</a>
             </h3>
             <div class="flex flex-wrap gap-2 border-theme-300 border-b pb-4">{badges}</div>
           </div>
           <div class="px-0 pt-2 pb-6 text-theme-600 leading-relaxed">{description}</div>
         </div>"#)
 priv struct ProjectCardTemplate {
-    has_prev: bool
-    title: str
-    href: str
-    badges: BadgesTemplate
-    description: str
+    priv has_prev: bool
+    priv title: str
+    priv href: str
+    priv badges: BadgesTemplate
+    priv description: str
 }
 
 // ── Pages ───────────────────────────────────────────────────────────────────────────────────
@@ -295,7 +293,7 @@ priv struct ProjectCardTemplate {
         <div>
           <h2 class="mb-2 font-bold text-2xl text-theme-800">{name}</h2>
           <p class="items-center text-theme-600">
-            <a class="inline-flex gap-x-1.5 align-baseline leading-none transition-colors duration-200 hover:text-theme-500" href="{location_link}" target="_blank" rel="noopener">{globe_icon}{location}</a>
+            <a class="inline-flex gap-x-1.5 align-baseline leading-none transition-colors duration-200 hover:text-theme-500" href="{location_link}" target="_blank" rel="noopener noreferrer">{globe_icon}{location}</a>
           </p>
         </div>
         <p class="text-lg text-theme-700 leading-relaxed">{summary}</p>
@@ -303,17 +301,17 @@ priv struct ProjectCardTemplate {
     </div>
   </div>"#)
 priv struct AboutPageTemplate {
-    sticky_back: StickyBackButtonTemplate
-    name: str
-    location_link: str
-    location: str
-    summary: str
-    globe_icon: SafeHtml
+    priv sticky_back: StickyBackButtonTemplate
+    priv name: str
+    priv location_link: str
+    priv location: str
+    priv summary: str
+    priv globe_icon: SafeHtml
 }
 
 priv struct WorkCardItem {
-    has_prev: bool
-    card: SafeHtml
+    priv has_prev: bool
+    priv card: SafeHtml
 }
 
 @derive(blood_ui.Template)
@@ -348,12 +346,12 @@ priv struct WorkCardItem {
     </div>
   </div>"#)
 priv struct CvPageTemplate {
-    sticky_back: StickyBackButtonTemplate
-    work_cards: Vec<WorkCardItem>
-    education: Vec<EducationCardTemplate>
-    skills: Vec<SkillCardTemplate>
-    projects: Vec<ProjectCardTemplate>
-    sticky_download: StickyDownloadButtonTemplate
+    priv sticky_back: StickyBackButtonTemplate
+    priv work_cards: Vec<WorkCardItem>
+    priv education: Vec<EducationCardTemplate>
+    priv skills: Vec<SkillCardTemplate>
+    priv projects: Vec<ProjectCardTemplate>
+    priv sticky_download: StickyDownloadButtonTemplate
 }
 
 @derive(blood_ui.Template, Copy)
@@ -377,7 +375,7 @@ priv struct NotFoundPageTemplate {}
       <nav class="mb-8 flex w-fit flex-col gap-4">
         {about_link}
         {cv_link}
-        <a href="https://github.com/martinmiglio" target="_blank" class="inline-flex w-fit items-center gap-1 font-bold text-2xl text-theme-700 transition-colors duration-200 hover:text-theme-500" data-umami-event="Home Projects Link Clicked" rel="noopener">PROJECTS{arrow_icon}</a>
+        <a href="https://github.com/martinmiglio" target="_blank" class="inline-flex w-fit items-center gap-1 font-bold text-2xl text-theme-700 transition-colors duration-200 hover:text-theme-500" data-umami-event="Home Projects Link Clicked" rel="noopener noreferrer">PROJECTS{arrow_icon}</a>
         {contact_menu}
       </nav>
       <p class="max-w-sm text-sm text-theme-600">Full-stack developer building intuitive web applications</p>
@@ -391,13 +389,13 @@ priv struct NotFoundPageTemplate {}
     </div>
   </div>"#)
 priv struct HomeLayoutTemplate {
-    is_home: bool
-    about_link: NavLinkTemplate
-    cv_link: NavLinkTemplate
-    contact_menu: ContactMenuTemplate
-    arrow_icon: SafeHtml
-    path: str
-    content: SafeHtml
+    priv is_home: bool
+    priv about_link: NavLinkTemplate
+    priv cv_link: NavLinkTemplate
+    priv contact_menu: ContactMenuTemplate
+    priv arrow_icon: SafeHtml
+    priv path: str
+    priv content: SafeHtml
 }
 
 // ── Sitemap ─────────────────────────────────────────────────────────────────────────────────
@@ -417,7 +415,7 @@ priv struct HomeLayoutTemplate {
 </urlset>
 "#)
 priv struct SitemapTemplate {
-    root_loc: SafeHtml
-    about_loc: SafeHtml
-    cv_loc: SafeHtml
+    priv root_loc: SafeHtml
+    priv about_loc: SafeHtml
+    priv cv_loc: SafeHtml
 }

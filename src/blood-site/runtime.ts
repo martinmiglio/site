@@ -40,11 +40,8 @@ const SOCIAL_ANIMATION_CLASSES = [
   'animate-slide-in-4',
   'animate-slide-in-5'
 ]
-const HOME_LEFT_CLASS = 'flex w-1/2 cursor-default flex-col justify-center px-8 py-16 print:hidden'
-const DETAIL_LEFT_CLASS =
-  'hidden w-1/2 cursor-default flex-col justify-center px-8 py-16 print:hidden h-full md:flex md:h-dvh md:justify-start'
 
-// Must match the constants in blood-ui/src/ui.blood.
+// Must match the wire constants in blood-ui/runtime/src/ui.blood.
 const ROUTE_HOME = 0
 const CLICK_WORDMARK = 1
 const CLICK_NAV = 2
@@ -65,18 +62,34 @@ let handle: bigint | null = null
 let dead = false
 let routeSeq = 0
 let hasShell = false
+let listenersBound = false
 const timers = new Map<number, number>()
+
+function logBridgeError(label: string, err: unknown): void {
+  console.error(`[blood-ui] ${label}`, err)
+}
+
+function safely(label: string, fn: () => void): void {
+  try {
+    fn()
+  } catch (err) {
+    logBridgeError(label, err)
+  }
+}
+
+function safelyValue<T>(label: string, fn: () => T, fallback: T): T {
+  try {
+    return fn()
+  } catch (err) {
+    logBridgeError(label, err)
+    return fallback
+  }
+}
 
 function normalizePath(path: string): string {
   const withSlash = path.startsWith('/') ? path : `/${path}`
   const trimmed = withSlash.replace(/\/+$/, '')
   return trimmed || '/'
-}
-
-function routePath(route: number): string {
-  if (route === 1) return '/about'
-  if (route === 2) return '/cv'
-  return '/'
 }
 
 function withSlice<T>(value: string, fn: (ptr: number, len: number) => T): T {
@@ -106,7 +119,7 @@ function invoke<T>(fn: () => T, fallback: T): T {
   try {
     return fn()
   } catch (err) {
-    console.error('[blood-ui]', err)
+    logBridgeError('wasm', err)
     if (err instanceof WebAssembly.RuntimeError) dead = true
     return fallback
   }
@@ -166,36 +179,62 @@ function setContact(open: boolean): void {
 
 function hideContact(): void {
   const els = contactElements()
-  if (els) els.content.hidden = true
+  if (!els) return
+  const { menu, toggle, content } = els
+  const active = document.activeElement
+  if (active && content.contains(active)) {
+    toggle.focus({ preventScroll: true })
+  }
+  content.hidden = true
+  menu.setAttribute('data-state', 'closed')
+  toggle.setAttribute('aria-expanded', 'false')
+  content.style.removeProperty('--radix-collapsible-content-height')
+  for (const link of socialLinks(content)) link.classList.remove(...SOCIAL_ANIMATION_CLASSES)
 }
 
-function applyShell(route: string): void {
-  const detail = route !== '/'
+function copyAttr(target: Element, source: Element | null | undefined, name: string): void {
+  if (!source) return
+  const value = source.getAttribute(name)
+  if (value === null) target.removeAttribute(name)
+  else target.setAttribute(name, value)
+}
 
-  const left = document.getElementById('home-left')
-  if (left) left.className = detail ? DETAIL_LEFT_CLASS : HOME_LEFT_CLASS
+function navLinkKey(link: Element): string {
+  const target = link.getAttribute('data-nav-link')
+  if (target === null) return ''
+  return `${target}|${link.getAttribute('data-nav-replace') ?? ''}`
+}
 
-  const bg = document.getElementById('capsules-bg')
-  if (bg) {
-    bg.setAttribute('data-nav-state', detail ? 'detail' : 'home')
-    bg.classList.toggle('md:z-20', detail)
+/**
+ * Mirrors shell state (pane visibility, background nav state, active nav links
+ * and wordmark) from the fetched document's server-rendered shell so class
+ * changes in the Blood templates stay in sync without hardcoding them here.
+ */
+function syncShellFrom(doc: Document): void {
+  const leftTarget = document.getElementById('home-left')
+  const leftSource = doc.getElementById('home-left')
+  if (leftTarget && leftSource) copyAttr(leftTarget, leftSource, 'class')
+  const bgTarget = document.getElementById('capsules-bg')
+  const bgSource = doc.getElementById('capsules-bg')
+  if (bgTarget && bgSource) {
+    copyAttr(bgTarget, bgSource, 'class')
+    copyAttr(bgTarget, bgSource, 'data-nav-state')
   }
+  const wordTarget = document.getElementById('wordmark')
+  const wordSource = doc.getElementById('wordmark')
+  if (wordTarget && wordSource) copyAttr(wordTarget, wordSource, 'aria-current')
 
-  const wordmark = document.getElementById('wordmark')
-  if (wordmark) {
-    if (detail) wordmark.removeAttribute('aria-current')
-    else wordmark.setAttribute('aria-current', 'page')
+  const sources = new Map<string, Element>()
+  for (const link of Array.from(doc.querySelectorAll('a[data-nav-link]'))) {
+    const key = navLinkKey(link)
+    if (key) sources.set(key, link)
   }
-
-  for (const link of Array.from(document.querySelectorAll<HTMLAnchorElement>('a[data-nav-link]'))) {
-    if (link.getAttribute('data-nav-replace') === 'true') continue
-    const attr = link.getAttribute('data-nav-link')
-    const target = normalizePath(attr || new URL(link.href, location.href).pathname)
-    const active = target === route
-    link.classList.toggle('text-theme-500', active)
-    link.classList.toggle('text-theme-700', !active)
-    if (active) link.setAttribute('aria-current', 'page')
-    else link.removeAttribute('aria-current')
+  for (const link of Array.from(document.querySelectorAll('a[data-nav-link]'))) {
+    const key = navLinkKey(link)
+    const source = key ? sources.get(key) : undefined
+    if (!source) continue
+    copyAttr(link, source, 'class')
+    copyAttr(link, source, 'aria-current')
   }
 }
 
@@ -235,6 +274,19 @@ function syncHead(doc: Document): void {
   } else if (targetCanonical) {
     targetCanonical.remove()
   }
+
+  // JSON-LD is page-specific (homepage VideoObject only): copy it when the
+  // fetched document has it, and remove it otherwise.
+  for (const script of Array.from(
+    document.head.querySelectorAll('script[type="application/ld+json"]')
+  )) {
+    script.remove()
+  }
+  for (const source of Array.from(
+    doc.head.querySelectorAll('script[type="application/ld+json"]')
+  )) {
+    document.head.appendChild(document.importNode(source, true))
+  }
 }
 
 function loadPage(path: string): Promise<Document> {
@@ -256,6 +308,22 @@ function loadPage(path: string): Promise<Document> {
   return promise
 }
 
+function resetScroll(): void {
+  const main = document.getElementById('reading-main')
+  if (main) main.scrollTop = 0
+  const scrolling = document.scrollingElement
+  if (scrolling) scrolling.scrollTop = 0
+  if (typeof window.scrollTo === 'function') window.scrollTo(0, 0)
+}
+
+function focusRoute(focus: number): void {
+  if (focus === FOCUS_READING) {
+    document.getElementById('reading-main')?.focus({ preventScroll: true })
+  } else if (focus === FOCUS_WORDMARK) {
+    document.getElementById('wordmark')?.focus({ preventScroll: true })
+  }
+}
+
 async function applyRoute(path: string, focus: number): Promise<void> {
   if (!hasShell) return
   const route = normalizePath(path)
@@ -264,7 +332,7 @@ async function applyRoute(path: string, focus: number): Promise<void> {
   try {
     doc = await loadPage(route)
   } catch (err) {
-    console.error('[blood-ui]', err)
+    logBridgeError('loadPage', err)
     if (seq === routeSeq) location.href = route
     return
   }
@@ -278,22 +346,32 @@ async function applyRoute(path: string, focus: number): Promise<void> {
     return
   }
 
-  syncHead(doc)
-  applyShell(route)
+  try {
+    syncHead(doc)
+  } catch (err) {
+    logBridgeError('syncHead', err)
+  }
+  try {
+    syncShellFrom(doc)
+  } catch (err) {
+    logBridgeError('syncShellFrom', err)
+  }
 
-  const fresh = document.createElement('div')
-  fresh.id = 'route-content'
-  fresh.className = 'route-content min-h-full'
-  fresh.dataset.route = route
-  fresh.innerHTML = next.innerHTML
+  // Import the fetched node wholesale so template-owned attributes (class,
+  // data-route, analytics hooks, etc.) stay in sync with server markup.
+  const fresh = document.importNode(next, true) as HTMLElement
+  fresh.removeAttribute('data-leaving')
   current.replaceWith(fresh)
 
-  const main = document.getElementById('reading-main')
-  if (main) main.scrollTop = 0
-  if (focus === FOCUS_READING) {
-    main?.focus({ preventScroll: true })
-  } else if (focus === FOCUS_WORDMARK) {
-    document.getElementById('wordmark')?.focus({ preventScroll: true })
+  try {
+    resetScroll()
+  } catch (err) {
+    logBridgeError('resetScroll', err)
+  }
+  try {
+    focusRoute(focus)
+  } catch (err) {
+    logBridgeError('focusRoute', err)
   }
 }
 
@@ -312,47 +390,63 @@ function createImports(): WasmImports {
   return {
     env: {
       dom_init(route) {
-        if (!hasShell) return
-        if (route < ROUTE_HOME || route > 2) return
-        resetContact()
-        applyShell(routePath(route))
-        if (route !== ROUTE_HOME) {
-          document.getElementById('reading-main')?.focus({ preventScroll: true })
-        }
+        safely('dom_init', () => {
+          if (!hasShell) return
+          if (route > 2) return
+          // The server-rendered shell already matches the initial route; only
+          // reset transient contact state and place focus on detail pages.
+          resetContact()
+          if (route !== ROUTE_HOME) focusRoute(FOCUS_READING)
+        })
       },
       dom_contact(open) {
-        setContact(open !== 0)
+        safely('dom_contact', () => setContact(open !== 0))
       },
       dom_contact_hide() {
-        hideContact()
+        safely('dom_contact_hide', hideContact)
       },
       dom_route_leaving(leaving) {
-        // Entering the leaving transition invalidates any in-flight route fetch
-        // so a closing detail page can't paint over the fade.
-        if (leaving !== 0) routeSeq += 1
-        const content = document.getElementById('route-content')
-        if (!content) return
-        if (leaving !== 0) content.dataset.leaving = 'true'
-        else delete content.dataset.leaving
+        safely('dom_route_leaving', () => {
+          // Entering the leaving transition invalidates any in-flight route fetch
+          // so a closing detail page can't paint over the fade.
+          if (leaving !== 0) routeSeq += 1
+          const content = document.getElementById('route-content')
+          if (!content) return
+          if (leaving !== 0) content.dataset.leaving = 'true'
+          else delete content.dataset.leaving
+        })
       },
       dom_apply_route(ptr, len, focus) {
-        const path = readString(ptr, len)
-        void applyRoute(path, focus).catch((err) => console.error('[blood-ui]', err))
+        safely('dom_apply_route', () => {
+          const path = readString(ptr, len)
+          void applyRoute(path, focus).catch((err) => logBridgeError('applyRoute', err))
+        })
       },
       dom_push_state(ptr, len) {
-        history.pushState(null, '', normalizePath(readString(ptr, len)))
+        safely('dom_push_state', () => {
+          history.pushState(null, '', normalizePath(readString(ptr, len)))
+        })
       },
       dom_replace_state(ptr, len) {
-        history.replaceState(null, '', normalizePath(readString(ptr, len)))
+        safely('dom_replace_state', () => {
+          history.replaceState(null, '', normalizePath(readString(ptr, len)))
+        })
       },
       dom_schedule(kind, ms, token) {
-        schedule(kind, ms, token)
+        safely('dom_schedule', () => schedule(kind, ms, token))
       },
       dom_reduced_motion() {
-        return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 0
+        return safelyValue(
+          'dom_reduced_motion',
+          () => {
+            if (typeof window.matchMedia !== 'function') return 0
+            return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 0
+          },
+          0
+        )
       },
       dom_reload() {
-        location.reload()
+        safely('dom_reload', () => location.reload())
       }
     }
   }
@@ -422,6 +516,30 @@ function onPopState(): void {
   invoke(() => withSlice(path, (ptr, len) => wasm!.popstate(handle!, ptr, len)), 0)
 }
 
+function onPageHide(event: PageTransitionEvent): void {
+  // Keep the boxed state alive for bfcache restores; only tear down on unload.
+  if (event.persisted) return
+  teardown()
+}
+
+function teardown(): void {
+  if (listenersBound) {
+    document.removeEventListener('click', onClick)
+    window.removeEventListener('keydown', onKeyDown)
+    window.removeEventListener('popstate', onPopState)
+    window.removeEventListener('pagehide', onPageHide)
+    listenersBound = false
+  }
+  for (const id of timers.values()) window.clearTimeout(id)
+  timers.clear()
+  if (wasm && handle !== null && !dead) {
+    invoke(() => wasm!.unmount(handle!), 0)
+  }
+  handle = null
+  wasm = null
+  dead = true
+}
+
 function whenDomReady(): Promise<void> {
   if (document.readyState !== 'loading') return Promise.resolve()
   return new Promise((resolve) => {
@@ -440,8 +558,22 @@ export async function boot(): Promise<void> {
 
     const response = await fetch(WASM_URL)
     if (!response.ok) throw new Error(`${WASM_URL}: HTTP ${response.status}`)
-    const bytes = await response.arrayBuffer()
-    const { instance } = await WebAssembly.instantiate(bytes, createImports())
+    const imports = createImports()
+    let instance: WebAssembly.Instance
+    if (typeof WebAssembly.instantiateStreaming === 'function') {
+      try {
+        const streaming = await WebAssembly.instantiateStreaming(response.clone(), imports)
+        instance = streaming.instance
+      } catch {
+        const bytes = await response.arrayBuffer()
+        const instantiated = await WebAssembly.instantiate(bytes, imports)
+        instance = instantiated.instance
+      }
+    } else {
+      const bytes = await response.arrayBuffer()
+      const instantiated = await WebAssembly.instantiate(bytes, imports)
+      instance = instantiated.instance
+    }
     wasm = instance.exports as unknown as WasmExports
     if (typeof wasm.__wasm_call_ctors === 'function') wasm.__wasm_call_ctors()
 
@@ -456,9 +588,13 @@ export async function boot(): Promise<void> {
     document.addEventListener('click', onClick)
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('popstate', onPopState)
+    window.addEventListener('pagehide', onPageHide)
+    listenersBound = true
 
-    if (hasShell) void loadPage('/').catch(() => undefined)
+    // Prefetch home for detail -> home transitions, but never prefetch the
+    // current route (especially when already on home).
+    if (path !== '/') void loadPage('/').catch(() => undefined)
   } catch (err) {
-    console.error('[blood-ui]', err)
+    logBridgeError('boot', err)
   }
 }

@@ -1,59 +1,60 @@
 /// Inline SVG icons for the build-time document renderer.
 ///
 /// Lucide dropped brand icons in v1, so the brand glyphs live inline here on a
-/// 24x24 grid, filled with `currentColor` so they colour themselves like text.
-/// Every icon is decorative: `aria-hidden="true"` is part of the base markup.
+/// 24x24 grid drawn with `currentColor` so they colour themselves like text:
+/// most are filled, while Instagram is stroke-based. Every icon is decorative:
+/// `aria-hidden="true"` is part of the base markup.
 namespace blood_ui
 
 @derive(blood_ui.Template)
 @blood_ui.html(r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="{stroke_width}" class="{class_name}"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>"#)
 priv struct ArrowUpRightIcon {
-    class_name: str
-    stroke_width: str
+    priv class_name: str
+    priv stroke_width: str
 }
 
 @derive(blood_ui.Template)
 @blood_ui.html(r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="{stroke_width}" class="{class_name}"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>"#)
 priv struct ArrowLeftIcon {
-    class_name: str
-    stroke_width: str
+    priv class_name: str
+    priv stroke_width: str
 }
 
 @derive(blood_ui.Template)
 @blood_ui.html(r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="{stroke_width}" class="{class_name}"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg>"#)
 priv struct DownloadIcon {
-    class_name: str
-    stroke_width: str
+    priv class_name: str
+    priv stroke_width: str
 }
 
 @derive(blood_ui.Template)
 @blood_ui.html(r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2" class="{class_name}"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>"#)
 priv struct GlobeIcon {
-    class_name: str
+    priv class_name: str
 }
 
 @derive(blood_ui.Template)
 @blood_ui.html(r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2" class="{class_name}"><path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/></svg>"#)
 priv struct MailIcon {
-    class_name: str
+    priv class_name: str
 }
 
 @derive(blood_ui.Template)
 @blood_ui.html(r#"<svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" fill="currentColor" class="{class_name}"><path d="M4.98 3.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5ZM3 9h4v12H3V9Zm6 0h3.83v1.64h.05c.53-1 1.84-2.06 3.79-2.06 4.05 0 4.8 2.67 4.8 6.14V21h-4v-5.53c0-1.32-.02-3.02-1.84-3.02-1.84 0-2.12 1.44-2.12 2.92V21H9V9Z"/></svg>"#)
 priv struct LinkedinIcon {
-    class_name: str
+    priv class_name: str
 }
 
 @derive(blood_ui.Template)
 @blood_ui.html(r#"<svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class="{class_name}"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.2" cy="6.8" r="0.6" fill="currentColor" stroke="none"/></svg>"#)
 priv struct InstagramIcon {
-    class_name: str
+    priv class_name: str
 }
 
 @derive(blood_ui.Template)
 @blood_ui.html(r#"<svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" fill="currentColor" class="{class_name}"><path d="M12 10.8c-1.087-2.114-4.046-6.053-6.798-7.995C2.566.944 1.561 1.266.902 1.565.139 1.908 0 3.08 0 3.768c0 .69.378 5.65.624 6.479.815 2.736 3.713 3.66 6.383 3.364.136-.02.275-.039.415-.056-.138.022-.276.04-.415.056-3.912.58-7.387 2.005-2.83 7.078 5.013 5.19 6.87-1.113 7.823-4.308.953 3.195 2.05 9.271 7.733 4.308 4.267-4.308 1.172-6.498-2.74-7.078a8.741 8.741 0 0 1-.415-.056c.14.017.279.036.415.056 2.67.297 5.568-.628 6.383-3.364.246-.828.624-5.79.624-6.478 0-.69-.139-1.861-.902-2.206-.659-.298-1.664-.62-4.3 1.24C16.046 4.748 13.087 8.687 12 10.8Z"/></svg>"#)
 priv struct BlueskyIcon {
-    class_name: str
+    priv class_name: str
 }
 
 priv fn arrow_up_right_icon(class_name: str, stroke_width: str) -> SafeHtml {
@@ -97,16 +98,29 @@ priv fn bluesky_icon(class_name: str) -> SafeHtml {
     blood_ui.render(BlueskyIcon { class_name: class_name.clone() })
 }
 
-priv fn social_icon(icon: str, class_name: str) -> SafeHtml {
-    if icon == "mail" {
-        mail_icon(class_name)
-    } else if icon == "linkedin" {
-        linkedin_icon(class_name)
-    } else if icon == "instagram" {
-        instagram_icon(class_name)
-    } else if icon == "bluesky" {
-        bluesky_icon(class_name)
-    } else {
-        SafeHtml.raw_trusted("")
+@derive(Copy, Eq)
+priv enum SocialIcon {
+    Mail,
+    Linkedin,
+    Instagram,
+    Bluesky,
+}
+
+priv fn social_icon_kind(icon: str) -> Option<SocialIcon> {
+    match icon {
+        "mail" => .Some(SocialIcon.Mail),
+        "linkedin" => .Some(SocialIcon.Linkedin),
+        "instagram" => .Some(SocialIcon.Instagram),
+        "bluesky" => .Some(SocialIcon.Bluesky),
+        _ => .None,
+    }
+}
+
+priv fn social_icon(kind: SocialIcon, class_name: str) -> SafeHtml {
+    match kind {
+        SocialIcon.Mail => mail_icon(class_name),
+        SocialIcon.Linkedin => linkedin_icon(class_name),
+        SocialIcon.Instagram => instagram_icon(class_name),
+        SocialIcon.Bluesky => bluesky_icon(class_name),
     }
 }

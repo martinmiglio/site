@@ -12,15 +12,18 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
 
     steps:
-      - uses: actions/checkout@v6
-
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          bun-version: latest
+          persist-credentials: false
 
-      - uses: astral-sh/setup-uv@v8.1.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: package.json
+
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
           enable-cache: true
           cache-dependency-glob: resume/uv.lock
@@ -29,6 +32,11 @@ jobs:
         run: uv sync --project resume --frozen
 
       - run: bun install --frozen-lockfile
+
+      - name: Dependency audit (advisory)
+        # Advisory until the current lockfile advisories are cleared; does not gate the build.
+        continue-on-error: true
+        run: bun audit
 
       - name: Format check (oxfmt)
         run: bun run format:check
@@ -56,9 +64,10 @@ jobs:
       blood: ${{ steps.filter.outputs.blood }}
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Filter changed paths
         id: filter
@@ -77,21 +86,35 @@ jobs:
           fi
           blood=false
           if printf '%s\n' "$files" |
-            grep -Eq '^(blood/|blood-ui/|blood-worker/|src/blood-worker/|src/worker\.ts$|src/worker\.test\.ts$|public/blood/|public/blood-ui/|\.github/workflows/check\.yml$|package\.json$)'; then
+            grep -Eq '^(blood/|blood-ui/|blood-worker/|src/blood-worker/|src/worker\.ts$|src/worker\.test\.ts$|public/blood/|public/blood-ui/|alchemy\.run\.ts$|\.blood-version$|\.github/workflows/check\.yml$|package\.json$)'; then
             blood=true
           fi
           echo "blood=$blood" >> "$GITHUB_OUTPUT"
           echo "Blood-related changes: $blood"
 
   blood:
-    name: Blood wasm background (experimental)
+    name: Blood wasm packages
     needs: changes
     if: needs.changes.outputs.blood == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Read pinned Blood version
+        id: version
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < .blood-version)"
+          if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::invalid .blood-version: '$version'"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Blood version: $version"
 
       - name: Install LLVM 23
         run: |
@@ -118,33 +141,50 @@ jobs:
           done
           echo "Runner supports x86-64-v3; using the native Blood compiler."
 
-      - name: Cache Blood v0.0.19 toolchain
-        uses: actions/cache@v5
+      - name: Cache Blood toolchain
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: ~/.blood/toolchains/v0.0.19
-          key: blood-toolchain-v0.0.19-linux-x86_64
+          path: ~/.blood/toolchains/v${{ steps.version.outputs.version }}
+          key: blood-toolchain-v${{ steps.version.outputs.version }}-linux-x86_64
 
-      - name: Install Blood v0.0.19
+      - name: Install Blood v${{ steps.version.outputs.version }}
+        env:
+          BLOOD_VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.19/tools/install/install.sh \
+          curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v${BLOOD_VERSION}/tools/install/install.sh" \
             -o "$RUNNER_TEMP/install-blood.sh"
-          sh "$RUNNER_TEMP/install-blood.sh" --version 0.0.19 --root "$HOME/.blood"
-          "$HOME/.blood/bin/blood" --version
+          sh "$RUNNER_TEMP/install-blood.sh" --version "$BLOOD_VERSION" --root "$HOME/.blood"
+          got="$("$HOME/.blood/bin/blood" --version)"
+          echo "$got"
+          if [[ "$got" != *"$BLOOD_VERSION"* ]]; then
+            echo "::error::installed Blood version '$got' does not match .blood-version ($BLOOD_VERSION)"
+            exit 1
+          fi
 
-      - name: Clone Blood v0.0.19 source
-        run: git clone --depth 1 --branch v0.0.19 https://github.com/anomalyco/blood.git "$RUNNER_TEMP/blood-src"
+      - name: Clone Blood v${{ steps.version.outputs.version }} source
+        env:
+          BLOOD_VERSION: ${{ steps.version.outputs.version }}
+        run: git clone --depth 1 --branch "v${BLOOD_VERSION}" https://github.com/anomalyco/blood.git "$RUNNER_TEMP/blood-src"
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: latest
+          bun-version-file: package.json
+
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: resume/uv.lock
+
+      - name: Sync resume Python env (rendercv)
+        run: uv sync --project resume --frozen
 
       - name: Build Blood background
         env:
           BLOOD_SRC: ${{ runner.temp }}/blood-src
         run: bash blood/build-ci.sh
 
-      - name: Build Blood UI wasm
+      - name: Build Blood UI wasm (runtime + markup)
         env:
           BLOOD_SRC: ${{ runner.temp }}/blood-src
         run: bash blood-ui/build-ci.sh
@@ -157,30 +197,57 @@ jobs:
       - name: Test Blood packages
         env:
           BLOOD_CC: /usr/bin/clang-23
+          BLOOD_RT_SCRUB: '1'
         run: |
           set -euo pipefail
           blood="$HOME/.blood/bin/blood"
-          for pkg in blood-ui blood-worker; do
-            db="$RUNNER_TEMP/blood-${pkg}-test-db"
+          for pkg in blood-ui/runtime blood-ui/markup blood-worker; do
+            db="$RUNNER_TEMP/blood-$(printf '%s' "$pkg" | tr '/' '-')-test-db"
             rm -rf "$db"
             (
               cd "$pkg"
               "$blood" --db "$db" load .
               "$blood" --db "$db" check .
               "$blood" --db "$db" lint .
-              "$blood" --db "$db" test .
+              "$blood" --db "$db" test . --engine native
             )
           done
+
+      - name: Check Blood template compile-fail diagnostics
+        run: BLOOD="$HOME/.blood/bin/blood" bash blood-ui/check-compile-fail.sh
+
+      - name: Install JS dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Test site against fresh Blood artifacts
+        run: bun run test
+
+      - name: Build site against fresh Blood artifacts
+        run: bun run build
+
+      - name: Check committed Blood manifests and deterministic assets
+        run: |
+          set -euo pipefail
+          if ! git diff --exit-code -- \
+            blood/artifacts.sha256 blood/source.sha256 \
+            blood-ui/source.sha256 blood-worker/source.sha256 \
+            public/blood/abi.js public/blood/editor.js public/blood/host.js \
+            public/blood/render.js public/blood/trap.js public/blood/ui.wgsl \
+            public/blood/window.js; then
+            echo "::error::Committed Blood artifacts or manifests are stale; rebuild the Blood packages and commit the regenerated artifacts and manifests."
+            exit 1
+          fi
 
       - name: Validate Blood artifacts
         run: |
           set -euo pipefail
-          ls -lh public/blood public/blood-ui src/blood-worker
+          ls -lh public/blood public/blood-ui blood-ui/markup.wasm src/blood-worker
           bun run blood:check
           bun -e '
             for (const path of [
               "public/blood/surface.wasm",
               "public/blood-ui/ui.wasm",
+              "blood-ui/markup.wasm",
               "src/blood-worker/worker.wasm"
             ]) {
               const bytes = await Bun.file(path).arrayBuffer()

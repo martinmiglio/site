@@ -1,0 +1,13 @@
+// expect: template at byte
+// expect: does not derive `blood_ui.Template` for hole `user`
+namespace blood_ui
+
+priv struct PlainUser {
+    priv name: str
+}
+
+@derive(blood_ui.Template)
+@blood_ui.html("<p>{user}</p>")
+priv struct NonTemplateStruct {
+    priv user: PlainUser
+}

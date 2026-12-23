@@ -1,0 +1,9 @@
+// expect: template at byte
+// expect: `{#each ...}` expects a Vec, array, or slice, found `str`
+namespace blood_ui
+
+@derive(blood_ui.Template)
+@blood_ui.html("{#each name as item}{item}{/each}")
+priv struct NonVecEach {
+    priv name: str
+}

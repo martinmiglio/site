@@ -1,0 +1,9 @@
+// expect: template at byte
+// expect: `{#if ...}` path `name` must be bool, found `str`
+namespace blood_ui
+
+@derive(blood_ui.Template)
+@blood_ui.html("{#if name}<p>x</p>{/if}")
+priv struct NonBoolIf {
+    priv name: str
+}

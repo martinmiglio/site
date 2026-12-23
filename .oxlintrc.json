@@ -14,6 +14,9 @@
     "**/src/routeTree.gen.ts",
     "**/.output",
     "**/.tanstack",
-    "**/.nitro"
+    "**/.nitro",
+    "**/.stage",
+    "**/.stage/**",
+    "**/blood-ui/markup.wasm"
   ]
 }

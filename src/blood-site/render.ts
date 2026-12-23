@@ -6,9 +6,9 @@ import { getSiteDataJson } from './site-data'
 
 /**
  * Synchronous build-time adapter for the Blood markup renderer in
- * `public/blood-ui/ui.wasm`. All HTML, head/SEO, icons and sitemap markup are
- * owned by `blood-ui/src/ui.blood`; this module only marshals UTF-8 slices and
- * the site-data JSON across the wasm ABI.
+ * `blood-ui/markup.wasm` (build-only, not served). All HTML, head/SEO, icons
+ * and sitemap markup are owned by the `blood-ui/markup` package; this module
+ * only marshals UTF-8 slices and the site-data JSON across the wasm ABI.
  */
 
 export const ROUTES = ['/', '/about', '/cv'] as const
@@ -51,9 +51,9 @@ const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8')
 
 function wasmPathCandidates(): string[] {
-  const candidates = [resolve(process.cwd(), 'public/blood-ui/ui.wasm')]
+  const candidates = [resolve(process.cwd(), 'blood-ui/markup.wasm')]
   try {
-    candidates.push(fileURLToPath(new URL('../../public/blood-ui/ui.wasm', import.meta.url)))
+    candidates.push(fileURLToPath(new URL('../../blood-ui/markup.wasm', import.meta.url)))
   } catch {
     // import.meta.url may not be a file URL when bundled; cwd covers the build.
   }
@@ -62,10 +62,6 @@ function wasmPathCandidates(): string[] {
 
 let wasmModule: WebAssembly.Module | null = null
 let wasmExports: WasmExports | null = null
-
-function stubDom(): number {
-  return 0
-}
 
 function loadWasm(): WasmExports {
   if (wasmExports) return wasmExports
@@ -79,20 +75,8 @@ function loadWasm(): WasmExports {
     wasmModule = new WebAssembly.Module(readFileSync(wasmPath))
   }
 
-  const instance = new WebAssembly.Instance(wasmModule, {
-    env: {
-      dom_init: stubDom,
-      dom_contact: stubDom,
-      dom_contact_hide: stubDom,
-      dom_route_leaving: stubDom,
-      dom_apply_route: stubDom,
-      dom_push_state: stubDom,
-      dom_replace_state: stubDom,
-      dom_schedule: stubDom,
-      dom_reduced_motion: stubDom,
-      dom_reload: stubDom
-    }
-  })
+  // The markup package has no host imports.
+  const instance = new WebAssembly.Instance(wasmModule, {})
   const exports = instance.exports as unknown as WasmExports
   exports.__wasm_call_ctors?.()
   wasmExports = exports

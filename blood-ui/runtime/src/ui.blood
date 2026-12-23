@@ -1,0 +1,459 @@
+/// Blood-owned UI state machine for the static site.
+///
+/// The module keeps no globals: `mount` boxes one `State` with `std.hot` and returns
+/// its opaque handle. Every event takes that handle, runs a pure transition helper
+/// that updates the state and records DOM effects, and only then asks the JS bridge
+/// (`extern service Js`) to perform the DOM mechanics.
+namespace blood_ui
+
+// Wire values shared with src/blood-site/runtime.ts. Internal code uses the enums
+// below; these are only converted at the wasm ABI boundary.
+priv const CLICK_WORDMARK: u32 = 1
+priv const CLICK_NAV: u32 = 2
+priv const CLICK_LEFT_PANE: u32 = 3
+priv const NAV_REPLACE_BIT: u32 = 1
+priv const KEY_ESCAPE: u32 = 1
+priv const TIMER_ROUTE_CLOSE: u32 = 1
+priv const TIMER_CONTACT_HIDE: u32 = 2
+
+priv const ROUTE_CLOSE_MS: u32 = 140
+priv const CONTACT_HIDE_MS: u32 = 350
+
+priv const EFFECT_CAPACITY: u64 = 6
+
+@derive(Copy, Eq)
+priv enum Route {
+    Home
+    About
+    Cv
+    Other
+}
+
+@derive(Copy, Eq)
+priv enum Focus {
+    None
+    Reading
+    Wordmark
+}
+
+@derive(Copy, Eq)
+priv enum ContactState {
+    Closed
+    Open
+}
+
+@derive(Copy, Eq)
+priv enum RoutePhase {
+    Settled
+    Leaving
+}
+
+@derive(Copy, Eq)
+priv enum Motion {
+    Full
+    Reduced
+}
+
+@derive(Copy, Eq)
+priv enum NavMode {
+    Push
+    Replace
+}
+
+@derive(Copy, Eq)
+priv enum ClickKind {
+    Wordmark
+    Nav
+    LeftPane
+    Other
+}
+
+@derive(Copy, Eq)
+priv enum KeyKind {
+    Escape
+    Other
+}
+
+@derive(Copy, Eq)
+priv enum TimerKind {
+    RouteClose
+    ContactHide
+    Other
+}
+
+@derive(Copy, Eq)
+priv enum Effect {
+    None
+    Init { route: Route }
+    Contact { state: ContactState }
+    ContactHide
+    RouteLeavingOn
+    RouteLeavingOff
+    ApplyRoute { route: Route, focus: Focus }
+    PushState { route: Route }
+    ReplaceState { route: Route }
+    Schedule { kind: TimerKind, ms: u32, token: u32 }
+    Reload
+}
+
+@derive(Copy)
+priv struct State {
+    route: Route
+    shell: bool
+    contact: ContactState
+    phase: RoutePhase
+    route_token: u32
+    contact_token: u32
+}
+
+priv struct Effects {
+    count: u8
+    items: [Effect; 6]
+}
+
+extern service Js {
+    fn dom_init(route: u32) = "dom_init";
+    fn dom_contact(open: u32) = "dom_contact";
+    fn dom_contact_hide() = "dom_contact_hide";
+    fn dom_route_leaving(leaving: u32) = "dom_route_leaving";
+    fn dom_apply_route(path: [u8], focus: u32) = "dom_apply_route";
+    fn dom_push_state(path: [u8]) = "dom_push_state";
+    fn dom_replace_state(path: [u8]) = "dom_replace_state";
+    fn dom_schedule(kind: u32, ms: u32, token: u32) = "dom_schedule";
+    fn dom_reduced_motion() -> u32 = "dom_reduced_motion";
+    fn dom_reload() = "dom_reload";
+}
+
+priv fn route_of(path: [u8]) -> Route {
+    let n = path.len()
+    if n == 0 { return .Other }
+    let m = if n > 1 && path[n - 1] == '/' { n - 1 } else { n }
+    if m == 1 && path[0] == '/' { return .Home }
+    if m == 6 && path[0] == '/' && path[1] == 'a' && path[2] == 'b' && path[3] == 'o' && path[4] == 'u' && path[5] == 't' {
+        return .About
+    }
+    if m == 3 && path[0] == '/' && path[1] == 'c' && path[2] == 'v' { return .Cv }
+    .Other
+}
+
+priv fn route_path(route: Route) -> [u8] {
+    if route is .About { return "/about" }
+    if route is .Cv { return "/cv" }
+    "/"
+}
+
+priv fn route_code(route: Route) -> u32 {
+    match route {
+        .Home => 0
+        .About => 1
+        .Cv => 2
+        .Other => 3
+    }
+}
+
+priv fn focus_for(route: Route) -> Focus {
+    if route is .Home { .None } else { .Reading }
+}
+
+priv fn focus_code(focus: Focus) -> u32 {
+    match focus {
+        .None => 0
+        .Reading => 1
+        .Wordmark => 2
+    }
+}
+
+priv fn contact_code(state: ContactState) -> u32 {
+    match state {
+        .Closed => 0
+        .Open => 1
+    }
+}
+
+priv fn timer_code(kind: TimerKind) -> u32 {
+    match kind {
+        .RouteClose => 1
+        .ContactHide => 2
+        .Other => 0
+    }
+}
+
+priv fn motion_of(reduced: u32) -> Motion {
+    if reduced != 0 { .Reduced } else { .Full }
+}
+
+priv fn click_kind_of(kind: u32) -> ClickKind {
+    if kind == CLICK_WORDMARK { return .Wordmark }
+    if kind == CLICK_NAV { return .Nav }
+    if kind == CLICK_LEFT_PANE { return .LeftPane }
+    .Other
+}
+
+priv fn key_kind_of(code: u32) -> KeyKind {
+    if code == KEY_ESCAPE { .Escape } else { .Other }
+}
+
+priv fn timer_kind_of(kind: u32) -> TimerKind {
+    if kind == TIMER_ROUTE_CLOSE { return .RouteClose }
+    if kind == TIMER_CONTACT_HIDE { return .ContactHide }
+    .Other
+}
+
+priv fn no_effects() -> Effects {
+    Effects {
+        count: 0,
+        items: [Effect.None, Effect.None, Effect.None, Effect.None, Effect.None, Effect.None]
+    }
+}
+
+priv fn add_effect(mut fx: Effects, effect: Effect) {
+    if fx.count.to_u64() < EFFECT_CAPACITY {
+        fx.items[fx.count.to_u64()] = effect
+        fx.count += 1
+    }
+}
+
+priv fn mount_state(path: [u8], shell: bool) -> (State, Effect) {
+    let route = route_of(path)
+    let st = State {
+        route,
+        shell,
+        contact: .Closed,
+        phase: .Settled,
+        route_token: 0,
+        contact_token: 0
+    }
+    let init = if shell { Effect.Init { route } } else { Effect.None }
+    (st, init)
+}
+
+priv fn close_contact(mut st: State, mut fx: Effects, motion: Motion) {
+    if st.contact is .Closed { return }
+    st.contact = .Closed
+    st.contact_token = st.contact_token.wrapping_add(1)
+    add_effect(mut fx, Effect.Contact { state: .Closed })
+    if motion is .Reduced {
+        add_effect(mut fx, Effect.ContactHide)
+    } else {
+        add_effect(
+            mut fx,
+            Effect.Schedule { kind: .ContactHide, ms: CONTACT_HIDE_MS, token: st.contact_token }
+        )
+    }
+}
+
+priv fn finish_home(mut st: State, mut fx: Effects) {
+    st.phase = .Settled
+    st.route = .Home
+    add_effect(mut fx, Effect.ReplaceState { route: .Home })
+    add_effect(mut fx, Effect.ApplyRoute { route: .Home, focus: .Wordmark })
+}
+
+priv fn close_home(mut st: State, mut fx: Effects, motion: Motion) -> bool {
+    if st.route is .Home || st.phase is .Leaving || !st.shell { return false }
+    st.route_token = st.route_token.wrapping_add(1)
+    close_contact(mut st, mut fx, motion)
+    if motion is .Reduced {
+        finish_home(mut st, mut fx)
+    } else {
+        st.phase = .Leaving
+        add_effect(mut fx, Effect.RouteLeavingOn)
+        add_effect(
+            mut fx,
+            Effect.Schedule { kind: .RouteClose, ms: ROUTE_CLOSE_MS, token: st.route_token }
+        )
+    }
+    true
+}
+
+priv fn navigate(mut st: State, mut fx: Effects, target: Route, mode: NavMode, motion: Motion) {
+    st.route_token = st.route_token.wrapping_add(1)
+    let was_leaving = st.phase is .Leaving
+    st.phase = .Settled
+    st.route = target
+    if was_leaving { add_effect(mut fx, Effect.RouteLeavingOff) }
+    close_contact(mut st, mut fx, motion)
+    match mode {
+        .Push => add_effect(mut fx, Effect.PushState { route: target })
+        .Replace => add_effect(mut fx, Effect.ReplaceState { route: target })
+    }
+    add_effect(mut fx, Effect.ApplyRoute { route: target, focus: focus_for(target) })
+}
+
+priv fn click_step(mut st: State, kind: ClickKind, flags: u32, path: [u8], mut fx: Effects, motion: Motion) -> bool {
+    if !st.shell { return false }
+    match kind {
+        .LeftPane => {
+            if st.route is .Home || st.phase is .Leaving { return false }
+            return close_home(mut st, mut fx, motion)
+        }
+        .Wordmark => {
+            if st.route is .Home || st.phase is .Leaving { return true }
+            return close_home(mut st, mut fx, motion)
+        }
+        .Nav => {
+            let target = route_of(path)
+            if target is .Other { return false }
+            // An active nav link is a handled no-op: only the wordmark and left
+            // pane close the detail route back to home.
+            if target == st.route { return true }
+            let mode: NavMode = if (flags & NAV_REPLACE_BIT) != 0 { NavMode.Replace } else { NavMode.Push }
+            navigate(mut st, mut fx, target, mode, motion)
+            return true
+        }
+        .Other => {}
+    }
+    false
+}
+
+priv fn contact_toggle_step(mut st: State, mut fx: Effects, motion: Motion) -> bool {
+    if !st.shell { return false }
+    match st.contact {
+        .Open => close_contact(mut st, mut fx, motion)
+        .Closed => {
+            st.contact = .Open
+            st.contact_token = st.contact_token.wrapping_add(1)
+            add_effect(mut fx, Effect.Contact { state: .Open })
+        }
+    }
+    true
+}
+
+priv fn key_step(mut st: State, code: KeyKind, mut fx: Effects, motion: Motion) -> bool {
+    if !st.shell || !(code is .Escape) { return false }
+    if st.contact is .Open {
+        close_contact(mut st, mut fx, motion)
+        return true
+    }
+    if !(st.route is .Home) && !(st.phase is .Leaving) {
+        return close_home(mut st, mut fx, motion)
+    }
+    false
+}
+
+priv fn timer_step(mut st: State, kind: TimerKind, token: u32, mut fx: Effects) -> bool {
+    if !st.shell { return false }
+    if kind is .RouteClose {
+        if token != st.route_token || !(st.phase is .Leaving) { return false }
+        finish_home(mut st, mut fx)
+        return true
+    }
+    if kind is .ContactHide {
+        if token != st.contact_token || st.contact is .Open { return false }
+        add_effect(mut fx, Effect.ContactHide)
+        return true
+    }
+    false
+}
+
+priv fn popstate_step(mut st: State, path: [u8], mut fx: Effects, motion: Motion) -> bool {
+    if !st.shell { return false }
+    let target = route_of(path)
+    st.route_token = st.route_token.wrapping_add(1)
+    let was_leaving = st.phase is .Leaving
+    st.phase = .Settled
+    if target is .Other {
+        add_effect(mut fx, Effect.Reload)
+        return true
+    }
+    if was_leaving { add_effect(mut fx, Effect.RouteLeavingOff) }
+    close_contact(mut st, mut fx, motion)
+    st.route = target
+    add_effect(mut fx, Effect.ApplyRoute { route: target, focus: focus_for(target) })
+    true
+}
+
+priv fn apply_effect(effect: Effect) needs { Js } {
+    match effect {
+        .None => {}
+        .Init { route } => Js.dom_init(route_code(route))
+        .Contact { state } => Js.dom_contact(contact_code(state))
+        .ContactHide => Js.dom_contact_hide()
+        .RouteLeavingOn => Js.dom_route_leaving(1)
+        .RouteLeavingOff => Js.dom_route_leaving(0)
+        .ApplyRoute { route, focus } => Js.dom_apply_route(route_path(route), focus_code(focus))
+        .PushState { route } => Js.dom_push_state(route_path(route))
+        .ReplaceState { route } => Js.dom_replace_state(route_path(route))
+        .Schedule { kind, ms, token } => Js.dom_schedule(timer_code(kind), ms, token)
+        .Reload => Js.dom_reload()
+    }
+}
+
+priv fn apply_effects(fx: Effects) needs { Js } {
+    for i in 0..fx.count.to_u64() {
+        apply_effect(fx.items[i])
+    }
+}
+
+/// Returns 0 if the hot-box table is full; the bridge then leaves links as
+/// normal anchors instead of trapping.
+@export("mount")
+pub fn mount(path: [u8], shell: u32) -> u64 needs { Js } {
+    let has_shell = shell != 0
+    let (st, init) = mount_state(path, has_shell)
+    let handle = match std.hot.try_box_new<State>(move st) {
+        .Ok(handle) => handle,
+        .Err(_) => return 0
+    }
+    if has_shell { apply_effect(init) }
+    handle
+}
+
+@export("click")
+pub fn click(handle: u64, kind: u32, flags: u32, path: [u8]) -> u32 needs { Js } {
+    let .Some(st) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move st) }
+    let fx = no_effects()
+    let motion = motion_of(Js.dom_reduced_motion())
+    let handled = click_step(mut st, click_kind_of(kind), flags, path, mut fx, motion)
+    apply_effects(fx)
+    if handled { 1 } else { 0 }
+}
+
+@export("contact_toggle")
+pub fn contact_toggle(handle: u64) -> u32 needs { Js } {
+    let .Some(st) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move st) }
+    let fx = no_effects()
+    let motion = motion_of(Js.dom_reduced_motion())
+    let handled = contact_toggle_step(mut st, mut fx, motion)
+    apply_effects(fx)
+    if handled { 1 } else { 0 }
+}
+
+@export("key")
+pub fn key(handle: u64, code: u32) -> u32 needs { Js } {
+    let .Some(st) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move st) }
+    let fx = no_effects()
+    let motion = motion_of(Js.dom_reduced_motion())
+    let handled = key_step(mut st, key_kind_of(code), mut fx, motion)
+    apply_effects(fx)
+    if handled { 1 } else { 0 }
+}
+
+@export("timer")
+pub fn timer(handle: u64, kind: u32, token: u32) -> u32 needs { Js } {
+    let .Some(st) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move st) }
+    let fx = no_effects()
+    let handled = timer_step(mut st, timer_kind_of(kind), token, mut fx)
+    apply_effects(fx)
+    if handled { 1 } else { 0 }
+}
+
+@export("popstate")
+pub fn popstate(handle: u64, path: [u8]) -> u32 needs { Js } {
+    let .Some(st) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move st) }
+    let fx = no_effects()
+    let motion = motion_of(Js.dom_reduced_motion())
+    let handled = popstate_step(mut st, path, mut fx, motion)
+    apply_effects(fx)
+    if handled { 1 } else { 0 }
+}
+
+@export("unmount")
+pub fn unmount(handle: u64) -> u32 {
+    if std.hot.try_box_drop<State>(handle) { 1 } else { 0 }
+}

@@ -4,6 +4,7 @@
 Package {
     name: "blood_worker"
     src: "src"
+    toolchain: "0.0.19"
     caps: []
     ffi: Ffi { symbols: ["worker_plan"] }
 }

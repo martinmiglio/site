@@ -97,12 +97,17 @@ describe('renderPage', () => {
       expect(linkHref(html, 'icon')).toBe('/favicon.ico?v1')
       expect(linkHref(html, 'preconnect')).toBe('https://analytics.martinmiglio.dev')
       expect(linkHref(html, 'stylesheet')).toBe(CSS_HREF)
-      expect(html).toContain(
-        '<script async src="https://analytics.martinmiglio.dev/script.js" data-website-id="6b71e8bb-208f-4cce-a1a7-10802153c6cc" data-domains="martinmiglio.dev,www.martinmiglio.dev"></script>'
-      )
-      expect(html).toContain(
-        '<script defer src="https://analytics.martinmiglio.dev/recorder.js" data-website-id="6b71e8bb-208f-4cce-a1a7-10802153c6cc"></script>'
-      )
+      if (path !== '/404') {
+        expect(html).toContain(
+          '<script async src="https://analytics.martinmiglio.dev/script.js" data-website-id="6b71e8bb-208f-4cce-a1a7-10802153c6cc" data-domains="martinmiglio.dev,www.martinmiglio.dev"></script>'
+        )
+        expect(html).toContain(
+          '<script defer src="https://analytics.martinmiglio.dev/recorder.js" data-website-id="6b71e8bb-208f-4cce-a1a7-10802153c6cc" data-domains="martinmiglio.dev,www.martinmiglio.dev"></script>'
+        )
+      } else {
+        expect(html).not.toContain('analytics.martinmiglio.dev/script.js')
+        expect(html).not.toContain('analytics.martinmiglio.dev/recorder.js')
+      }
       expect(html).toContain(`<script type="module" src="${SCRIPT_SRC}"></script>`)
       expect(html).toContain('<script type="module" src="/blood/host.js"></script>')
 
@@ -192,6 +197,39 @@ describe('renderPage', () => {
     expect(metaContent(html, 'twitter:description')).toBe("Martin Miglio's Site")
     expect(metaContent(html, 'robots')).toBe('noindex')
     expect(linkHref(html, 'canonical')).toBeUndefined()
+    expect(html).not.toContain('analytics.martinmiglio.dev/script.js')
+    expect(html).not.toContain('analytics.martinmiglio.dev/recorder.js')
+  })
+
+  it('escapes hostile site URLs in JSON-LD while keeping it valid JSON', () => {
+    const hostile = 'https://example.test/"><\\\n\u0001</script>'
+    const html = renderPage('/', { cssHref: '', scriptSrc: '', siteUrl: hostile })
+    const match = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)
+
+    expect(match).not.toBeNull()
+    const body = match![1]
+    expect(body).not.toContain('</script')
+    expect(body).not.toContain('<')
+    expect(body).toContain('\\u003c/script>')
+    expect(body).toContain('\\n\\u0001')
+
+    const parsed = JSON.parse(body)
+    expect(parsed.url).toBe(`${hostile}/`)
+    expect(parsed.contentUrl).toBe(`${hostile}/og-video.mp4?v1`)
+    expect(parsed.thumbnailUrl).toEqual([`${hostile}/opengraph.png?v2`])
+    expect(html.match(/<\/script>/g)).toHaveLength(4)
+  })
+
+  it('adds noopener noreferrer to every target="_blank" link', () => {
+    for (const path of ['/', '/about', '/cv'] as const) {
+      const blankLinks = tags(renderPage(path, OPTS), 'a').filter(
+        (tag) => attr(tag, 'target') === '_blank'
+      )
+      expect(blankLinks.length).toBeGreaterThan(0)
+      for (const tag of blankLinks) {
+        expect(attr(tag, 'rel')).toBe('noopener noreferrer')
+      }
+    }
   })
 
   it('omits stylesheet and client script when opts are empty but keeps the Blood host', () => {
@@ -464,13 +502,30 @@ describe('renderPage', () => {
 
 describe('Blood markup wasm', () => {
   it('exposes the document and sitemap render exports', () => {
-    const wasm = readFileSync(new URL('../../public/blood-ui/ui.wasm', import.meta.url))
+    const wasm = readFileSync(new URL('../../blood-ui/markup.wasm', import.meta.url))
     const names = WebAssembly.Module.exports(new WebAssembly.Module(wasm)).map(
       (entry) => entry.name
     )
 
     expect(names).toContain('render_document')
     expect(names).toContain('render_sitemap')
+  })
+})
+
+describe('golden snapshots', () => {
+  it.each([
+    ['/', 'home.html'],
+    ['/about', 'about.html'],
+    ['/cv', 'cv.html'],
+    ['/404', '404.html']
+  ] as const)('matches the committed rendered HTML for %s', (path, file) => {
+    const expected = readFileSync(new URL(`./golden/${file}`, import.meta.url), 'utf8')
+    expect(renderPage(path, OPTS)).toBe(expected)
+  })
+
+  it('matches the committed sitemap snapshot', () => {
+    const expected = readFileSync(new URL('./golden/sitemap.xml', import.meta.url), 'utf8')
+    expect(renderSitemap(SITE_URL)).toBe(expected)
   })
 })
 
@@ -494,5 +549,10 @@ describe('renderSitemap', () => {
   it('escapes the site URL in loc entries', () => {
     const xml = renderSitemap('https://example.test/a&b')
     expect(xml).toContain('<loc>https://example.test/a&amp;b/</loc>')
+  })
+
+  it('escapes XML text and replaces invalid controls in loc entries', () => {
+    const xml = renderSitemap('https://example.test/a<b>&"\'\u0001')
+    expect(xml).toContain('<loc>https://example.test/a&lt;b&gt;&amp;&quot;&apos;\uFFFD/</loc>')
   })
 })
