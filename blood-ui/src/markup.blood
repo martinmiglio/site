@@ -28,6 +28,84 @@ priv struct DocumentInput {
     site_url: str
 }
 
+/// Writes `value` as a JSON string literal. Escapes quotes, backslashes, control
+/// characters and `<` (so the JSON-LD cannot close its surrounding `<script>`).
+priv fn push_json_string(mut out: str, value: str) {
+    let digits: str = "0123456789abcdef"
+    let n: u64 = value.len()
+    let run: u64 = 0u64
+    std.text.push(mut out, "\"")
+    for i in 0..n {
+        let c: u8 = value.byte(i)
+        let escaped: str = if c == '"' {
+            "\\\""
+        } else if c == '\\' {
+            "\\\\"
+        } else if c == 10u8 {
+            "\\n"
+        } else if c == 13u8 {
+            "\\r"
+        } else if c == 9u8 {
+            "\\t"
+        } else if c == '<' {
+            "\\u003c"
+        } else {
+            ""
+        }
+        if escaped.len() > 0u64 {
+            if i > run {
+                std.text.push(mut out, value[run..i])
+            }
+            std.text.push(mut out, escaped)
+            run = i + 1u64
+        } else if c < 32u8 {
+            if i > run {
+                std.text.push(mut out, value[run..i])
+            }
+            std.text.push(mut out, "\\u00")
+            let hi: u64 = (c >> 4u8).to_u64()
+            let lo: u64 = (c & 15u8).to_u64()
+            std.text.push(mut out, digits[hi..hi + 1u64])
+            std.text.push(mut out, digits[lo..lo + 1u64])
+            run = i + 1u64
+        }
+    }
+    if run < n {
+        std.text.push(mut out, value[run..n])
+    }
+    std.text.push(mut out, "\"")
+}
+
+priv fn build_video_object(page_url: str, image_url: str, video_url: str) -> SafeHtml {
+    let json: str = std.text.with_capacity(512u64)
+    std.text.push(
+        mut json,
+        "{\"@context\":\"https://schema.org\",\"@type\":\"VideoObject\",\"name\":",
+    )
+    push_json_string(mut json, "Martin Miglio — Product Engineer")
+    std.text.push(mut json, ",\"description\":")
+    push_json_string(
+        mut json,
+        "Animated introduction card: Martin Miglio, Product Engineer, beside seven green capsule columns.",
+    )
+    std.text.push(mut json, ",\"thumbnailUrl\":[")
+    push_json_string(mut json, image_url)
+    std.text.push(
+        mut json,
+        "],\"uploadDate\":\"2026-12-08T00:00:00Z\",\"duration\":\"PT3S\",\"contentUrl\":",
+    )
+    push_json_string(mut json, video_url)
+    std.text.push(mut json, ",\"url\":")
+    push_json_string(mut json, page_url)
+    std.text.push(mut json, ",\"width\":1200,\"height\":630}")
+
+    let out: str = std.text.with_capacity(json.len() + 64u64)
+    std.text.push(mut out, "<script type=\"application/ld+json\">")
+    std.text.push(mut out, json)
+    std.text.push(mut out, "</script>")
+    SafeHtml.raw_trusted(out)
+}
+
 priv fn build_head(page: u32, path: str, site_url: str, css_href: str) -> HeadTemplate {
     let is_not_found: bool = page == PAGE_NOT_FOUND
     let title: str = if page == PAGE_HOME {
@@ -63,6 +141,12 @@ priv fn build_head(page: u32, path: str, site_url: str, css_href: str) -> HeadTe
     std.text.push(mut video_url, site_url)
     std.text.push(mut video_url, "/og-video.mp4?v1")
 
+    let is_home: bool = page == PAGE_HOME
+    let video_object: SafeHtml = if is_home {
+        build_video_object(page_url, image_url, video_url)
+    } else {
+        SafeHtml.raw_trusted("")
+    }
     HeadTemplate {
         title: title.clone(),
         description: description.clone(),
@@ -75,6 +159,8 @@ priv fn build_head(page: u32, path: str, site_url: str, css_href: str) -> HeadTe
         is_not_found,
         show_canonical: !is_not_found,
         has_css: css_href.len() > 0u64,
+        is_home,
+        video_object,
     }
 }
 

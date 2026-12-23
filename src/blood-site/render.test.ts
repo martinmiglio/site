@@ -98,7 +98,10 @@ describe('renderPage', () => {
       expect(linkHref(html, 'preconnect')).toBe('https://analytics.martinmiglio.dev')
       expect(linkHref(html, 'stylesheet')).toBe(CSS_HREF)
       expect(html).toContain(
-        '<script async src="https://analytics.martinmiglio.dev/script.js" data-website-id="6b71e8bb-208f-4cce-a1a7-10802153c6cc" data-domains="vue.martinmiglio.dev,martinmiglio.dev"></script>'
+        '<script async src="https://analytics.martinmiglio.dev/script.js" data-website-id="6b71e8bb-208f-4cce-a1a7-10802153c6cc" data-domains="martinmiglio.dev,www.martinmiglio.dev"></script>'
+      )
+      expect(html).toContain(
+        '<script defer src="https://analytics.martinmiglio.dev/recorder.js" data-website-id="6b71e8bb-208f-4cce-a1a7-10802153c6cc"></script>'
       )
       expect(html).toContain(`<script type="module" src="${SCRIPT_SRC}"></script>`)
       expect(html).toContain('<script type="module" src="/blood/host.js"></script>')
@@ -151,6 +154,31 @@ describe('renderPage', () => {
       expect(metaContent(html, 'robots')).toBeUndefined()
     }
   )
+
+  it('embeds the homepage VideoObject JSON-LD only on /', () => {
+    const match = renderPage('/', OPTS).match(
+      /<script type="application\/ld\+json">([\s\S]*?)<\/script>/
+    )
+    expect(match).not.toBeNull()
+    expect(JSON.parse(match![1])).toEqual({
+      '@context': 'https://schema.org',
+      '@type': 'VideoObject',
+      name: 'Martin Miglio — Product Engineer',
+      description:
+        'Animated introduction card: Martin Miglio, Product Engineer, beside seven green capsule columns.',
+      thumbnailUrl: [`${SITE_URL}/opengraph.png?v2`],
+      uploadDate: '2026-12-08T00:00:00Z',
+      duration: 'PT3S',
+      contentUrl: `${SITE_URL}/og-video.mp4?v1`,
+      url: `${SITE_URL}/`,
+      width: 1200,
+      height: 630
+    })
+
+    for (const path of ['/about', '/cv', '/404'] as const) {
+      expect(renderPage(path, OPTS)).not.toContain('application/ld+json')
+    }
+  })
 
   it('renders 404 metadata with noindex and no canonical', () => {
     const html = renderPage('/404', OPTS)

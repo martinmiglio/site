@@ -40,8 +40,10 @@ namespace blood_ui
     <link rel="icon" href="/favicon.ico?v1">
     <link rel="preconnect" href="https://analytics.martinmiglio.dev">{#if has_css}
     <link rel="stylesheet" href="{css_href}">{/if}{#if show_canonical}
-    <link rel="canonical" href="{page_url}">{/if}
-    <script async src="https://analytics.martinmiglio.dev/script.js" data-website-id="6b71e8bb-208f-4cce-a1a7-10802153c6cc" data-domains="vue.martinmiglio.dev,martinmiglio.dev"></script>"#)
+    <link rel="canonical" href="{page_url}">{/if}{#if is_home}
+    {video_object}{/if}
+    <script async src="https://analytics.martinmiglio.dev/script.js" data-website-id="6b71e8bb-208f-4cce-a1a7-10802153c6cc" data-domains="martinmiglio.dev,www.martinmiglio.dev"></script>
+    <script defer src="https://analytics.martinmiglio.dev/recorder.js" data-website-id="6b71e8bb-208f-4cce-a1a7-10802153c6cc"></script>"#)
 priv struct HeadTemplate {
     title: str
     description: str
@@ -54,6 +56,8 @@ priv struct HeadTemplate {
     is_not_found: bool
     show_canonical: bool
     has_css: bool
+    is_home: bool
+    video_object: SafeHtml
 }
 
 @derive(blood_ui.Template, Copy)

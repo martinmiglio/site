@@ -59,6 +59,11 @@ test "render_document renders the home shell and metadata" {
     assert std.text.contains(html, r#"href="mailto:contact@example.test""#)
     assert std.text.contains(html, r#"href="https://linkedin.example/in/x""#)
     assert std.text.contains(html, "data-umami-event=\"Contact Menu Social Link Clicked: Email\"")
+    assert std.text.contains(html, r#"<script type="application/ld+json">"#)
+    assert std.text.contains(html, r#""@type":"VideoObject""#)
+    assert std.text.contains(html, r#""contentUrl":"https://example.test/og-video.mp4?v1""#)
+    assert std.text.contains(html, r#"data-domains="martinmiglio.dev,www.martinmiglio.dev""#)
+    assert std.text.contains(html, "https://analytics.martinmiglio.dev/recorder.js")
 }
 
 test "render_document blocks unsafe URL schemes in site data" {
@@ -100,6 +105,7 @@ test "render_document renders about and grouped CV content with escaped text" {
     assert std.text.contains(about, ">Builds &amp; ships &lt;web&gt; apps.</p>")
     assert std.text.contains(about, r#"<link rel="canonical" href="https://example.test/about">"#)
     assert !std.text.contains(about, r#"<link rel="stylesheet""#)
+    assert !std.text.contains(about, "application/ld+json")
 
     let cv_n: u32 = render_document(
         "/cv",
@@ -132,6 +138,7 @@ test "render_document renders 404 metadata without shell or canonical" {
     assert !std.text.contains(html, r#"<link rel="canonical""#)
     assert !std.text.contains(html, r#"id="home-left""#)
     assert std.text.contains(html, r#"data-nav-state="home""#)
+    assert !std.text.contains(html, "application/ld+json")
 }
 
 test "render_document returns zero for unknown paths, bad JSON and overflow" {

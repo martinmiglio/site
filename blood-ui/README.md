@@ -127,8 +127,9 @@ Site markup uses this engine for every document, page, partial and sitemap
 (`markup_templates.blood`, `markup_icons.blood`). `markup.blood` only prepares
 view fields — precomputed bool flags (`is_home`, `is_detail`, `is_not_found`,
 `show_canonical`, `has_css`, `has_script`, `has_highlights`), pre-rendered
-`SafeHtml` fragments and nested template structs — so the rendered HTML remains
-byte-identical to the hand-built markup. Dynamic `href`/`src` values pass
+`SafeHtml` fragments (including the homepage VideoObject JSON-LD) and nested
+template structs — so the rendered HTML remains byte-identical to the
+hand-built markup. Dynamic `href`/`src` values pass
 through `attr_url`: `http`, `https`, `mailto` and relative URLs render
 unchanged, while other schemes in site data become `about:invalid#blocked`.
 Sitemap `<loc>` text is XML-escaped before being passed as `SafeHtml`.
@@ -196,11 +197,11 @@ compilation so the test binary runs on the host CPU.
 
 | Artifact                                                         |                    Raw |              Gzip -9 |
 | ---------------------------------------------------------------- | ---------------------: | -------------------: |
-| `public/blood-ui/ui.wasm`                                        | 232,233 B (~226.8 KiB) | 69,729 B (~68.1 KiB) |
+| `public/blood-ui/ui.wasm`                                        | 238,402 B (~232.8 KiB) | 71,878 B (~70.2 KiB) |
 | Built JS entry (`dist/client/assets/client-*.js`, not committed) |                ~7.5 KB |              ~2.9 KB |
 
 SHA-256 of the committed `public/blood-ui/ui.wasm`:
-`62d7fc29042ac4fbb7015cc62ef0109b8d4f8197fdae987c92760abe39622af5`.
+`210df94aff8b2506ba138b77235c9a398092c692548b7b75aa74290926cddf4c`.
 
 Rebuilds are not guaranteed byte-for-byte reproducible; commit the regenerated
 `ui.wasm` with any source change.
