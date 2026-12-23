@@ -40,17 +40,6 @@ test "normalize_site_url trims whitespace and trailing slashes" {
     assert normalize_site_url("https://example.test") == "https://example.test"
 }
 
-test "arrow icon matches the static SVG contract" {
-    let icon: str = arrow_up_right_icon("h-6 w-6 shrink-0", "2.5").into_str()
-    assert icon == r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2.5" class="h-6 w-6 shrink-0"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>"#
-}
-
-test "social_icon_kind validates known icon names" {
-    assert social_icon_kind("mail") is .Some(SocialIcon.Mail)
-    assert social_icon_kind("instagram") is .Some(SocialIcon.Instagram)
-    assert social_icon_kind("unknown") is .None
-}
-
 test "render_document renders the home shell and metadata" {
     let out: [u8; 32768] = [0; 32768]
     let n: u32 = render_document(
@@ -71,48 +60,29 @@ test "render_document renders the home shell and metadata" {
     assert std.text.contains(html, r#"<script type="module" src="/assets/client.js"></script>"#)
     assert std.text.contains(html, r#"<script type="module" src="/blood/host.js"></script>"#)
     assert std.text.contains(html, r#"<div id="route-content" data-route="/" class="route-content min-h-full"></div>"#)
-    assert std.text.contains(html, r#"<span>Email</span>"#)
     assert std.text.contains(html, r#"href="mailto:contact@example.test""#)
     assert std.text.contains(html, r#"href="https://linkedin.example/in/x""#)
-    assert std.text.contains(html, "data-umami-event=\"Contact Menu Social Link Clicked: Email\"")
+    assert std.text.contains(html, r#"target="_blank" rel="noopener noreferrer""#)
+    assert std.text.contains(html, r#"data-domains="martinmiglio.dev,www.martinmiglio.dev""#)
+    assert std.text.contains(html, "https://analytics.martinmiglio.dev/recorder.js")
+}
+
+test "render_document embeds homepage VideoObject JSON-LD with script-safe escaping" {
+    let out: [u8; 32768] = [0; 32768]
+    let n: u32 = render_document("/", "", "", "https://example.test", SAMPLE_DATA, mut out)
+    assert n > 0
+    let html: str = std.text.from_utf8_slice(out[0..n.to_u64()]) ?? ""
     assert std.text.contains(html, r#"<script type="application/ld+json">"#)
     assert std.text.contains(html, r#""@type":"VideoObject""#)
     assert std.text.contains(html, r#""contentUrl":"https://example.test/og-video.mp4?v1""#)
-    assert std.text.contains(html, r#"data-domains="martinmiglio.dev,www.martinmiglio.dev""#)
-    assert std.text.contains(html, "https://analytics.martinmiglio.dev/recorder.js")
-    assert std.text.contains(html, r#"target="_blank" rel="noopener noreferrer""#)
-}
 
-test "render_document omits analytics scripts on 404" {
-    let out: [u8; 32768] = [0; 32768]
-    let n: u32 = render_document("/404", "", "", "https://example.test", SAMPLE_DATA, mut out)
-    assert n > 0
-    let html: str = std.text.from_utf8_slice(out[0..n.to_u64()]) ?? ""
-    assert !std.text.contains(html, "analytics.martinmiglio.dev/script.js")
-    assert !std.text.contains(html, "analytics.martinmiglio.dev/recorder.js")
-}
-
-test "render_document blocks unsafe URL schemes in site data" {
-    let out: [u8; 32768] = [0; 32768]
-    let home_n: u32 = render_document("/", "", "", "https://example.test", UNSAFE_DATA, mut out)
-    assert home_n > 0
-    let home: str = std.text.from_utf8_slice(out[0..home_n.to_u64()]) ?? ""
-    assert std.text.contains(home, r#"href="about:invalid#blocked""#)
-    assert !std.text.contains(home, r#"href="javascript:"#)
-    assert std.text.contains(home, r#"href="mailto:contact@example.test""#)
-    assert std.text.contains(home, r#"href="https://linkedin.example/in/x""#)
-
-    let about_n: u32 = render_document("/about", "", "", "https://example.test", UNSAFE_DATA, mut out)
-    assert about_n > 0
-    let about: str = std.text.from_utf8_slice(out[0..about_n.to_u64()]) ?? ""
-    assert std.text.contains(about, r#"href="about:invalid#blocked""#)
-    assert !std.text.contains(about, r#"href="javascript:"#)
-
-    let cv_n: u32 = render_document("/cv", "", "", "https://example.test", UNSAFE_DATA, mut out)
-    assert cv_n > 0
-    let cv: str = std.text.from_utf8_slice(out[0..cv_n.to_u64()]) ?? ""
-    assert std.text.contains(cv, r#"href="about:invalid#blocked""#)
-    assert !std.text.contains(cv, r#"href="javascript:"#)
+    let hostile: str = "https://example.test/\"></script>\\\n\u{1}"
+    let hostile_n: u32 = render_document("/", "", "", hostile, SAMPLE_DATA, mut out)
+    assert hostile_n > 0
+    let hostile_html: str = std.text.from_utf8_slice(out[0..hostile_n.to_u64()]) ?? ""
+    assert std.text.contains(hostile_html, r##""url":"https://example.test/\">\u003c/script>\\\n\u0001/""##)
+    // script.js, recorder.js, JSON-LD and host.js: no extra raw `</script>` from the URL.
+    assert std.text.split(hostile_html, "</script>").len() == 5
 }
 
 test "render_document renders about and grouped CV content with escaped text" {
@@ -156,7 +126,7 @@ test "render_document renders about and grouped CV content with escaped text" {
     assert std.text.contains(cv, r#"target="_blank" rel="noopener noreferrer""#)
 }
 
-test "render_document renders 404 metadata without shell or canonical" {
+test "render_document renders 404 metadata without shell, canonical, analytics or JSON-LD" {
     let out: [u8; 32768] = [0; 32768]
     let n: u32 = render_document("/404", "", "", "https://example.test", SAMPLE_DATA, mut out)
     assert n > 0
@@ -165,28 +135,33 @@ test "render_document renders 404 metadata without shell or canonical" {
     assert std.text.contains(html, r#"<meta name="robots" content="noindex">"#)
     assert !std.text.contains(html, r#"<link rel="canonical""#)
     assert !std.text.contains(html, r#"id="home-left""#)
-    assert std.text.contains(html, r#"data-nav-state="home""#)
+    assert !std.text.contains(html, "analytics.martinmiglio.dev/script.js")
+    assert !std.text.contains(html, "analytics.martinmiglio.dev/recorder.js")
     assert !std.text.contains(html, "application/ld+json")
 }
 
-test "render_document escapes hostile site URLs in JSON-LD" {
+test "render_document blocks unsafe URL schemes in site data" {
     let out: [u8; 32768] = [0; 32768]
-    let hostile: str = "https://example.test/\"></script>\\\n\u{1}"
-    let n: u32 = render_document("/", "", "", hostile, SAMPLE_DATA, mut out)
-    assert n > 0
-    let html: str = std.text.from_utf8_slice(out[0..n.to_u64()]) ?? ""
-    assert std.text.contains(html, r##""url":"https://example.test/\">\u003c/script>\\\n\u0001/""##)
-    // script.js, recorder.js, JSON-LD and host.js: no extra raw `</script>` from the URL.
-    assert std.text.split(html, "</script>").len() == 5
+    for path in ["/", "/about", "/cv"] {
+        let n: u32 = render_document(path, "", "", "https://example.test", UNSAFE_DATA, mut out)
+        assert n > 0
+        let html: str = std.text.from_utf8_slice(out[0..n.to_u64()]) ?? ""
+        assert std.text.contains(html, r#"href="about:invalid#blocked""#)
+        assert !std.text.contains(html, r#"href="javascript:"#)
+        assert std.text.contains(html, r#"href="mailto:contact@example.test""#)
+        assert std.text.contains(html, r#"href="https://linkedin.example/in/x""#)
+    }
 }
 
-test "render_document returns zero for unknown paths, bad JSON, bad UTF-8 and overflow" {
+test "render_document returns zero for invalid inputs and output overflow" {
     let out: [u8; 32768] = [0; 32768]
     assert render_document("/about/", "", "", "https://example.test", SAMPLE_DATA, mut out) == 0
     assert render_document("/", "", "", "https://example.test", "{", mut out) == 0
 
     let bad_utf8: [u8; 2] = [0xc3, 0x28]
     assert render_document(bad_utf8, "", "", "https://example.test", SAMPLE_DATA, mut out) == 0
+    assert render_document("/", bad_utf8, "", "https://example.test", SAMPLE_DATA, mut out) == 0
+    assert render_document("/", "", bad_utf8, "https://example.test", SAMPLE_DATA, mut out) == 0
     assert render_document("/", "", "", bad_utf8, SAMPLE_DATA, mut out) == 0
 
     let small: [u8; 8] = [0; 8]

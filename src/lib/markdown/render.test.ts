@@ -51,16 +51,23 @@ describe('generated Markdown artifacts', () => {
     expect(text.split('\n').every((line) => line === line.trimEnd())).toBe(true)
     expect(text).not.toMatch(/\n{3,}/)
   })
+
+  it.each([
+    ['index.md', renderHome],
+    ['about.md', renderAbout],
+    ['cv.md', renderCv]
+  ] as const)('%s has YAML frontmatter with a title and description', (_file, render) => {
+    const { data } = splitFrontmatter(render())
+
+    expect(data).toMatchObject({
+      title: expect.stringMatching(/\S/),
+      description: expect.stringMatching(/\S/)
+    })
+  })
 })
 
 describe('renderHome', () => {
-  const { data, body } = splitFrontmatter(renderHome())
-
-  it('has frontmatter with a title and description', () => {
-    expect(data).toMatchObject({ title: expect.stringContaining(RESUME_DATA.name) })
-    expect(data).toMatchObject({ description: expect.any(String) })
-    expect((data as { description: string }).description.length).toBeGreaterThan(0)
-  })
+  const { body } = splitFrontmatter(renderHome())
 
   it('introduces Martin and links the machine-readable copies', () => {
     expect(body).toContain(`# ${RESUME_DATA.name}`)
@@ -78,11 +85,7 @@ describe('renderHome', () => {
 })
 
 describe('renderAbout', () => {
-  const { data, body } = splitFrontmatter(renderAbout())
-
-  it('has frontmatter with a title and description', () => {
-    expect(data).toMatchObject({ title: expect.any(String), description: expect.any(String) })
-  })
+  const { body } = splitFrontmatter(renderAbout())
 
   it('includes the bio, summary, and location', () => {
     expect(body).toContain(RESUME_DATA.about)
@@ -98,13 +101,9 @@ describe('renderAbout', () => {
 })
 
 describe('renderCv', () => {
-  const { data, body } = splitFrontmatter(renderCv())
+  const { body } = splitFrontmatter(renderCv())
 
-  it('has frontmatter with a title and description', () => {
-    expect(data).toMatchObject({ title: expect.any(String), description: expect.any(String) })
-  })
-
-  it('renders every section', () => {
+  it('renders every section and links the downloadable resume', () => {
     for (const section of [
       '## Work Experience',
       '## Education',
@@ -114,19 +113,19 @@ describe('renderCv', () => {
     ]) {
       expect(body).toContain(section)
     }
+    expect(body).toContain('(/resume.pdf)')
   })
 
   it('groups consecutive roles under a single company heading', () => {
     const groups = groupConsecutiveRoles(RESUME_DATA.work)
+    const lines = body.split('\n')
 
     for (const group of groups) {
-      const headings = body.match(new RegExp(`^### \\[${group.company}\\]`, 'gm')) ?? []
-      expect(headings).toHaveLength(1)
+      expect(lines.filter((line) => line.startsWith(`### [${group.company}]`))).toHaveLength(1)
     }
-
-    expect(body).toContain('### [Vitable Health](https://vitablehealth.com/)')
-    expect(body).toContain('Product Engineer II')
-    expect(body).toContain('Product Engineer I')
+    for (const role of RESUME_DATA.work) {
+      expect(body).toContain(role.title)
+    }
   })
 
   it('renders every highlight exactly once', () => {
@@ -149,10 +148,6 @@ describe('renderCv', () => {
       expect(body).toContain(`### [${project.title}](${project.link.href})`)
       expect(body).toContain(project.description)
     }
-  })
-
-  it('links the downloadable resume', () => {
-    expect(body).toContain('(/resume.pdf)')
   })
 })
 

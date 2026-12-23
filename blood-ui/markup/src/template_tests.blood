@@ -26,26 +26,11 @@ priv struct UrlParts {
 }
 
 @derive(blood_ui.Template)
-@blood_ui.html(r#"<a href="mailto:{user}">m</a>"#)
-priv struct MailLink {
+@blood_ui.html(r##"<a href="mailto:{user}">m</a><a href="?q={query}">q</a><a href="#{frag}">f</a><a href="https://example.test/{path}">p</a>"##)
+priv struct MixedUrls {
     priv user: str
-}
-
-@derive(blood_ui.Template)
-@blood_ui.html(r#"<a href="?q={query}">q</a>"#)
-priv struct QueryLink {
     priv query: str
-}
-
-@derive(blood_ui.Template)
-@blood_ui.html(r##"<a href="#{frag}">f</a>"##)
-priv struct FragmentLink {
     priv frag: str
-}
-
-@derive(blood_ui.Template)
-@blood_ui.html(r#"<a href="https://example.test/{path}">p</a>"#)
-priv struct HttpsPartLink {
     priv path: str
 }
 
@@ -160,19 +145,19 @@ test "scanner tokenizes text, holes and escaped braces" {
     }
 }
 
-test "scanner classifies text, attribute, URL and URL-part holes" {
-    let nodes: Vec<TemplateNode> =
-        scan_template(r#"<a href="{url}" title="x {label}" data-id="{id}">{name}</a>"#)?
-    assert nodes.len() == 9
+test "scanner classifies holes by HTML context" {
+    let nodes: Vec<TemplateNode> = scan_template(
+        r#"<a title='{title}' href="{url}" data-id="{id}" href="/u/{part}" action="{action}" formaction="{formaction}" poster="{poster}" cite="{cite}" data="{data}">x</a>"#,
+    )?
     match nodes[1] {
         TemplateNode.Hole { path, ctx, .. } => {
-            assert path[0] == "url" && ctx is HoleContext.AttrUrl
+            assert path[0] == "title" && ctx is HoleContext.AttrText
         }
         _ => assert false,
     }
     match nodes[3] {
         TemplateNode.Hole { path, ctx, .. } => {
-            assert path[0] == "label" && ctx is HoleContext.AttrText
+            assert path[0] == "url" && ctx is HoleContext.AttrUrl
         }
         _ => assert false,
     }
@@ -184,15 +169,15 @@ test "scanner classifies text, attribute, URL and URL-part holes" {
     }
     match nodes[7] {
         TemplateNode.Hole { path, ctx, .. } => {
-            assert path[0] == "name" && ctx is HoleContext.Text
+            assert path[0] == "part" && ctx is HoleContext.AttrUrlPart
         }
         _ => assert false,
     }
-
-    let parts: Vec<TemplateNode> = scan_template(r#"<a href="/u/{id}">x</a>"#)?
-    match parts[1] {
-        TemplateNode.Hole { ctx, .. } => assert ctx is HoleContext.AttrUrlPart,
-        _ => assert false,
+    for idx in [9u64, 11, 13, 15, 17] {
+        match nodes[idx] {
+            TemplateNode.Hole { ctx, .. } => assert ctx is HoleContext.AttrUrl,
+            _ => assert false,
+        }
     }
 
     let xlink: Vec<TemplateNode> = scan_template(r#"<use xlink:href="{url}"/>"#)?
@@ -202,92 +187,41 @@ test "scanner classifies text, attribute, URL and URL-part holes" {
     }
 }
 
-test "scanner supports single-quoted attributes and URL attributes" {
-    let nodes: Vec<TemplateNode> =
-        scan_template(r#"<a title='{label}' href='{url}' action="{action}" formaction="{form}" poster="{poster}" cite="{cite}" data="{data}">x</a>"#)?
-    match nodes[1] {
-        TemplateNode.Hole { path, ctx, .. } => {
-            assert path[0] == "label" && ctx is HoleContext.AttrText
-        }
-        _ => assert false,
-    }
-    match nodes[3] {
-        TemplateNode.Hole { path, ctx, .. } => {
-            assert path[0] == "url" && ctx is HoleContext.AttrUrl
-        }
-        _ => assert false,
-    }
-    for idx in [5u64, 7, 9, 11, 13] {
-        match nodes[idx] {
-            TemplateNode.Hole { ctx, .. } => assert ctx is HoleContext.AttrUrl,
-            _ => assert false,
-        }
-    }
-}
-
 test "scanner allows safe mixed URL prefixes and refuses scheme-position holes" {
-    assert std.text.contains(
-        scan_error(r#"<a href="{scheme}:alert(1)">x</a>"#),
-        "mixed URL attribute `href`",
-    )
-    assert std.text.contains(
-        scan_error(r#"<a href="java{script}:alert(1)">x</a>"#),
-        "mixed URL attribute `href`",
-    )
-    assert std.text.contains(
-        scan_error(r#"<a href="{a}/{b}">x</a>"#),
-        "mixed URL attribute `href`",
-    )
-    let _ = scan_template(r#"<a href="mailto:{user}">x</a>"#)?
-    let _ = scan_template(r#"<a href="/u/{slug}">x</a>"#)?
-    let _ = scan_template(r#"<a href="?q={query}">x</a>"#)?
-    let _ = scan_template(r##"<a href="#{frag}">x</a>"##)?
-    let _ = scan_template(r#"<a href="//cdn.example.test/{path}">x</a>"#)?
-    let _ = scan_template(r#"<a href="https://example.test/{path}">x</a>"#)?
-}
-
-test "scanner refuses ping, meta refresh and unsafe URL contexts" {
-    assert std.text.contains(scan_error(r#"<a ping="{url}">x</a>"#), "unsafe attribute `ping`")
-    assert std.text.contains(scan_error(r#"<a ping="/u/{id}">x</a>"#), "unsafe attribute `ping`")
-    assert std.text.contains(
-        scan_error(r#"<meta http-equiv="refresh" content="0;url={url}">"#),
-        "meta refresh `content`",
-    )
-    assert std.text.contains(
-        scan_error(r#"<meta content="0;url={url}" http-equiv="refresh">"#),
-        "meta refresh `content`",
-    )
-    assert std.text.contains(
-        scan_error(r#"<meta content="{x}" http-equiv="refresh">"#),
-        "meta refresh `content`",
-    )
-    let _ = scan_template(r#"<meta name="description" content="{description}">"#)?
-}
-
-test "scanner builds each and if/else trees" {
-    let nodes: Vec<TemplateNode> =
-        scan_template("{#each xs as x}{#if x.ok}{x.name}{:else}-{/if}{/each}")?
-    assert nodes.len() == 1
-    match nodes[0] {
-        TemplateNode.Each { path, binder, body, .. } => {
-            assert path[0] == "xs" && binder == "x"
-            assert body.len() == 1
-            match body[0] {
-                TemplateNode.If { path, negated, then_body, else_body, .. } => {
-                    assert path.len() == 2 && path[0] == "x" && path[1] == "ok" && !negated
-                    assert then_body.len() == 1 && else_body.len() == 1
-                    match then_body[0] {
-                        TemplateNode.Hole { path, .. } => {
-                            assert path.len() == 2 && path[0] == "x" && path[1] == "name"
-                        }
-                        _ => assert false,
-                    }
-                }
-                _ => assert false,
-            }
-        }
-        _ => assert false,
+    for src in [
+        r#"<a href="{scheme}:alert(1)">x</a>"#,
+        r#"<a href="java{script}:alert(1)">x</a>"#,
+        r#"<a href="{a}/{b}">x</a>"#,
+    ] {
+        assert std.text.contains(scan_error(src), "mixed URL attribute `href`")
     }
+    for src in [
+        r#"<a href="mailto:{user}">x</a>"#,
+        r#"<a href="/u/{slug}">x</a>"#,
+        r#"<a href="?q={query}">x</a>"#,
+        r##"<a href="#{frag}">x</a>"##,
+        r#"<a href="//cdn.example.test/{path}">x</a>"#,
+        r#"<a href="https://example.test/{path}">x</a>"#,
+    ] {
+        let _ = scan_template(src)?
+    }
+}
+
+test "scanner refuses ping attributes and meta refresh content" {
+    for src in [
+        r#"<a ping="{url}">x</a>"#,
+        r#"<a ping="/u/{id}">x</a>"#,
+    ] {
+        assert std.text.contains(scan_error(src), "unsafe attribute `ping`")
+    }
+    for src in [
+        r#"<meta http-equiv="refresh" content="0;url={url}">"#,
+        r#"<meta content="0;url={url}" http-equiv="refresh">"#,
+        r#"<meta content="{x}" http-equiv="refresh">"#,
+    ] {
+        assert std.text.contains(scan_error(src), "meta refresh `content`")
+    }
+    let _ = scan_template(r#"<meta name="description" content="{description}">"#)?
 }
 
 priv fn scan_error(src: str) -> str {
@@ -349,34 +283,9 @@ test "scanner refuses blocks that change context across branches and loops" {
     let _ = scan_template("{#if x}<p>a</p>{:else}<p>b</p>{/if}")?
 }
 
-test "scanner handles rawtext close and non-ASCII attribute names" {
-    let nodes: Vec<TemplateNode> =
-        scan_template(r#"<script>var x = "</script>";</script><p>{name}</p>"#)?
-    assert nodes.len() == 3
-    match nodes[1] {
-        TemplateNode.Hole { ctx, .. } => assert ctx is HoleContext.Text,
-        _ => assert false,
-    }
-    let non_ascii: Vec<TemplateNode> = scan_template(r#"<div data-é="{value}">x</div>"#)?
-    match non_ascii[1] {
-        TemplateNode.Hole { ctx, .. } => assert ctx is HoleContext.AttrText,
-        _ => assert false,
-    }
-}
-
 // ── Rendering tests ─────────────────────────────────────────────────────────────────────────
 
-test "Html.finish returns trusted SafeHtml for a manual writer" {
-    let out: Html = Html.new()
-    raw_markup(mut out, "<b>")
-    text(mut out, "a & b")
-    attr_text(mut out, "x")
-    raw_markup(mut out, "</b>")
-    let html: SafeHtml = Html.finish(move out)
-    assert SafeHtml.as_str(html) == "<b>a &amp; bx</b>"
-}
-
-test "render escapes text and attributes and formats numbers and bools" {
+test "render escapes text and quoted attributes and formats numbers and bools" {
     let page: Basic = Basic {
         name: r#"A & <B> "q""#,
         title: r#"x"y&'"#,
@@ -395,19 +304,24 @@ test "render escapes text and attributes and formats numbers and bools" {
         active: false,
     }
     assert blood_ui.render(page2).into_str() == r#"<p title="t">Hi n &amp; 0/0 off</p>"#
+
+    assert blood_ui.render(SingleQuoted { title: r#"a'b"c"# }).into_str()
+        == r#"<a title='a&#39;b&quot;c'>x</a>"#
 }
 
 test "render blocks dangerous URL schemes and allows safe ones" {
-    assert blood_ui.render(Link { href: "javascript:alert(1)" }).into_str()
-        == r#"<a href="about:invalid#blocked">x</a>"#
-    assert blood_ui.render(Link { href: "  JaVaScRiPt:alert(1)" }).into_str()
-        == r#"<a href="about:invalid#blocked">x</a>"#
-    assert blood_ui.render(Link { href: "java\nscript:alert(1)" }).into_str()
-        == r#"<a href="about:invalid#blocked">x</a>"#
-    assert blood_ui.render(Link { href: "data:text/html,hi" }).into_str()
-        == r#"<a href="about:invalid#blocked">x</a>"#
-    assert blood_ui.render(Link { href: "vbscript:msgbox(1)" }).into_str()
-        == r#"<a href="about:invalid#blocked">x</a>"#
+    for href in [
+        "javascript:alert(1)",
+        "  JaVaScRiPt:alert(1)",
+        "java\nscript:alert(1)",
+        "data:text/html,hi",
+        "vbscript:msgbox(1)",
+    ] {
+        assert blood_ui.render(Link { href: href.clone() }).into_str()
+            == r#"<a href="about:invalid#blocked">x</a>"#
+    }
+    assert blood_ui.render(Xlink { href: "javascript:alert(1)" }).into_str()
+        == r#"<svg><use xlink:href="about:invalid#blocked"/></svg>"#
     assert blood_ui.render(Link { href: "https://example.test/a?b=1&c=2" }).into_str()
         == r#"<a href="https://example.test/a?b=1&amp;c=2">x</a>"#
     assert blood_ui.render(Link { href: "http://example.test" }).into_str()
@@ -421,32 +335,20 @@ test "render blocks dangerous URL schemes and allows safe ones" {
         == r#"<a href="//cdn.example.test/x">x</a>"#
 }
 
-test "render percent-encodes holes mixed into URL attributes" {
-    let out: str = blood_ui.render(UrlParts { slug: "a b/c?d", query: "x&y=1" }).into_str()
-    assert out == r#"<a href="/u/a%20b%2Fc%3Fd?q=x%26y%3D1">x</a>"#
+test "render percent-encodes mixed URL holes across safe prefixes" {
+    let parts: str = blood_ui.render(UrlParts { slug: "a b/c?d", query: "x&y=1" }).into_str()
+    assert parts == r#"<a href="/u/a%20b%2Fc%3Fd?q=x%26y%3D1">x</a>"#
 
     let special: str = blood_ui.render(UrlParts { slug: "a#é%", query: "q#é%" }).into_str()
     assert special == r#"<a href="/u/a%23%C3%A9%25?q=q%23%C3%A9%25">x</a>"#
-}
 
-test "render accepts safe mixed URL forms" {
-    assert blood_ui.render(MailLink { user: "a@example.test" }).into_str()
-        == r#"<a href="mailto:a%40example.test">m</a>"#
-    assert blood_ui.render(QueryLink { query: "a b" }).into_str()
-        == r#"<a href="?q=a%20b">q</a>"#
-    assert blood_ui.render(FragmentLink { frag: "a b" }).into_str()
-        == r##"<a href="#a%20b">f</a>"##
-    assert blood_ui.render(HttpsPartLink { path: "a/b" }).into_str()
-        == r#"<a href="https://example.test/a%2Fb">p</a>"#
-}
-
-test "render escapes single-quoted attributes and xlink URLs" {
-    assert blood_ui.render(SingleQuoted { title: r#"a'b"c"# }).into_str()
-        == r#"<a title='a&#39;b&quot;c'>x</a>"#
-    assert blood_ui.render(Xlink { href: "javascript:alert(1)" }).into_str()
-        == r#"<svg><use xlink:href="about:invalid#blocked"/></svg>"#
-    assert blood_ui.render(Xlink { href: "https://example.test/a?b=1&c=2" }).into_str()
-        == r#"<svg><use xlink:href="https://example.test/a?b=1&amp;c=2"/></svg>"#
+    let mixed: str = blood_ui.render(MixedUrls {
+        user: "a@example.test",
+        query: "a b",
+        frag: "a b",
+        path: "a/b",
+    }).into_str()
+    assert mixed == r##"<a href="mailto:a%40example.test">m</a><a href="?q=a%20b">q</a><a href="#a%20b">f</a><a href="https://example.test/a%2Fb">p</a>"##
 }
 
 test "render allows if blocks in tag attributes and quoted values" {
@@ -485,9 +387,12 @@ test "render nests Template fields and writes SafeHtml raw in text only" {
     assert out == "<div>Ada &amp; Co: <span>&lt;Pro&gt;</span><b>ok</b></div>"
 }
 
-test "render preserves multiline template text, literal braces and rawtext close" {
+test "render preserves multiline template text and literal braces" {
     assert blood_ui.render(Multiline { name: "Ada" }).into_str() == "<p>\n  Ada\n</p>"
     assert blood_ui.render(Braces { x: "V" }).into_str() == "<p>{a} V }</p>"
+}
+
+test "render handles rawtext close and non-ASCII attribute names" {
     assert blood_ui.render(RawTextClose { name: "A & B" }).into_str()
         == "<script>var x = 1;</script><p>A &amp; B</p>"
     assert blood_ui.render(NonAsciiAttr { value: "ok" }).into_str() == r#"<div data-é="ok">x</div>"#

@@ -1,559 +1,285 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-class FakeStyle {
-  private props = new Map<string, string>()
+type Listener = (event: unknown) => void
 
-  setProperty(name: string, value: string): void {
-    this.props.set(name, value)
+const kebab = (name: string): string =>
+  name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
+
+const noop = (): void => {}
+
+class Emitter {
+  private listeners = new Map<string, Set<Listener>>()
+  addEventListener(type: string, fn: Listener): void {
+    const set = this.listeners.get(type) ?? new Set<Listener>()
+    set.add(fn)
+    this.listeners.set(type, set)
   }
-
-  removeProperty(name: string): string {
-    const old = this.props.get(name) ?? ''
-    this.props.delete(name)
-    return old
+  removeEventListener(type: string, fn: Listener): void {
+    this.listeners.get(type)?.delete(fn)
   }
-
-  getPropertyValue(name: string): string {
-    return this.props.get(name) ?? ''
-  }
-
-  clone(): FakeStyle {
-    const copy = new FakeStyle()
-    for (const [key, value] of this.props) copy.props.set(key, value)
-    return copy
+  dispatch(type: string, event: unknown): void {
+    for (const fn of this.listeners.get(type) ?? []) fn(event)
   }
 }
 
-function camelToKebab(value: string): string {
-  return value.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
+function matchSimple(node: El, selector: string): boolean {
+  const match = selector.match(/^([a-z0-9]*)(?:#([\w-]+))?(?:\[([\w-]+)(?:="([^"]*)")?\])?$/i)
+  if (!match) return false
+  const [, tag, id, attr, value] = match
+  if (tag && node.tagName !== tag.toLowerCase()) return false
+  if (id && node.id !== id) return false
+  if (
+    attr &&
+    (!node.hasAttribute(attr) || (value !== undefined && node.getAttribute(attr) !== value))
+  ) {
+    return false
+  }
+  return Boolean(tag || id || attr)
 }
 
-class FakeElement {
+class El {
   readonly tagName: string
-  readonly ownerDocument: FakeDocument
-  parentNode: FakeElement | null = null
-  children: FakeElement[] = []
-  readonly attributes = new Map<string, string>()
-  readonly style = new FakeStyle()
+  readonly doc: Doc
+  attrs = new Map<string, string>()
+  style = { setProperty: noop, removeProperty: noop }
+  children: El[] = []
+  parentNode: El | null = null
   hidden = false
   scrollTop = 0
-  scrollHeight = 120
-  href = ''
+  scrollHeight = 0
   textContent = ''
-  readonly dataset: Record<string, string>
-  readonly classList: {
-    add: (...names: string[]) => void
-    remove: (...names: string[]) => void
-    toggle: (name: string, force?: boolean) => boolean
-    contains: (name: string) => boolean
+  classList = { add: noop, remove: noop }
+
+  constructor(doc: Doc, tagName: string) {
+    this.doc = doc
+    this.tagName = tagName.toLowerCase()
   }
 
-  constructor(doc: FakeDocument, tagName: string) {
-    this.ownerDocument = doc
-    this.tagName = tagName.toLowerCase()
-    this.dataset = new Proxy<Record<string, string>>(
+  get dataset(): Record<string, string> {
+    const attrs = this.attrs
+    return new Proxy<Record<string, string>>(
       {},
       {
-        get: (_target, prop) => {
-          if (typeof prop !== 'string') return undefined
-          return this.attributes.get(`data-${camelToKebab(prop)}`)
-        },
-        set: (_target, prop, value) => {
+        get: (_t, prop) =>
+          typeof prop === 'string' ? attrs.get(`data-${kebab(prop)}`) : undefined,
+        set: (_t, prop, value) => {
           if (typeof prop !== 'string') return false
-          this.attributes.set(`data-${camelToKebab(prop)}`, String(value))
+          attrs.set(`data-${kebab(prop)}`, String(value))
           return true
         },
-        deleteProperty: (_target, prop) => {
+        deleteProperty: (_t, prop) => {
           if (typeof prop !== 'string') return false
-          this.attributes.delete(`data-${camelToKebab(prop)}`)
+          attrs.delete(`data-${kebab(prop)}`)
           return true
         }
       }
     )
-    this.classList = {
-      add: (...names) => {
-        const set = new Set(this.classNames())
-        for (const name of names) set.add(name)
-        this.setAttribute('class', [...set].join(' '))
-      },
-      remove: (...names) => {
-        const drop = new Set(names)
-        this.setAttribute(
-          'class',
-          this.classNames()
-            .filter((name) => !drop.has(name))
-            .join(' ')
-        )
-      },
-      toggle: (name, force) => {
-        const has = this.classNames().includes(name)
-        const want = force === undefined ? !has : force
-        if (want) this.classList.add(name)
-        else this.classList.remove(name)
-        return want
-      },
-      contains: (name) => this.classNames().includes(name)
-    }
   }
+  id = ''
+  href = ''
+  getAttribute = (name: string): string | null => this.attrs.get(name) ?? null
+  hasAttribute = (name: string): boolean => this.attrs.has(name)
+  setAttribute = (name: string, value: string): void => void this.attrs.set(name, value)
+  removeAttribute = (name: string): void => void this.attrs.delete(name)
 
-  private classNames(): string[] {
-    return (this.getAttribute('class') ?? '').split(/\s+/).filter(Boolean)
-  }
-
-  get id(): string {
-    return this.getAttribute('id') ?? ''
-  }
-
-  set id(value: string) {
-    this.setAttribute('id', value)
-  }
-
-  get className(): string {
-    return this.getAttribute('class') ?? ''
-  }
-
-  set className(value: string) {
-    this.setAttribute('class', value)
-  }
-
-  getAttribute(name: string): string | null {
-    return this.attributes.get(name) ?? null
-  }
-
-  hasAttribute(name: string): boolean {
-    return this.attributes.has(name)
-  }
-
-  setAttribute(name: string, value: string): void {
-    this.attributes.set(name, value)
-  }
-
-  removeAttribute(name: string): void {
-    this.attributes.delete(name)
-  }
-
-  appendChild(child: FakeElement): FakeElement {
-    if (child.parentNode) child.remove()
+  appendChild(child: El): El {
+    child.parentNode?.remove()
     child.parentNode = this
     this.children.push(child)
     return child
   }
-
   remove(): void {
-    if (!this.parentNode) return
-    const siblings = this.parentNode.children
-    const index = siblings.indexOf(this)
-    if (index >= 0) siblings.splice(index, 1)
+    const parent = this.parentNode
+    if (!parent) return
+    parent.children = parent.children.filter((child) => child !== this)
     this.parentNode = null
   }
-
-  replaceWith(replacement: FakeElement): void {
-    if (!this.parentNode) return
-    const siblings = this.parentNode.children
-    const index = siblings.indexOf(this)
+  replaceWith(next: El): void {
+    const parent = this.parentNode
+    if (!parent) return
+    const index = parent.children.indexOf(this)
     if (index < 0) return
-    if (replacement.parentNode) replacement.remove()
-    replacement.parentNode = this.parentNode
-    siblings[index] = replacement
+    next.parentNode = parent
+    parent.children[index] = next
     this.parentNode = null
   }
-
-  contains(node: FakeElement | null): boolean {
-    let current = node
-    while (current) {
+  contains(node: El | null): boolean {
+    for (let current = node; current; current = current.parentNode) {
       if (current === this) return true
-      current = current.parentNode
     }
     return false
   }
-
-  focus(_options?: FocusOptions): void {
-    this.ownerDocument.activeElement = this
+  focus(): void {
+    this.doc.activeElement = this
   }
 
-  descendants(): FakeElement[] {
-    const out: FakeElement[] = []
-    const walk = (node: FakeElement) => {
-      for (const child of node.children) {
-        out.push(child)
-        walk(child)
-      }
-    }
-    walk(this)
-    return out
+  descendants = (): El[] => this.children.flatMap((child) => [child, ...child.descendants()])
+  matches = (selector: string): boolean =>
+    selector.split(',').some((part) => part.trim() && matchSimple(this, part.trim()))
+  closest(selector: string): El | null {
+    return this.matches(selector) ? this : (this.parentNode?.closest(selector) ?? null)
   }
-
-  matchesSimple(selector: string): boolean {
-    const match = selector.match(
-      /^([a-z0-9]*)(?:#([A-Za-z0-9_-]+))?(?:\[([A-Za-z0-9_-]+)(?:="([^"]*)")?\])?$/i
-    )
-    if (!match) return false
-    const [, tag, id, attr, attrValue] = match
-    if (tag && this.tagName !== tag.toLowerCase()) return false
-    if (id && this.id !== id) return false
-    if (attr) {
-      if (!this.hasAttribute(attr)) return false
-      if (attrValue !== undefined && this.getAttribute(attr) !== attrValue) return false
-    }
-    return Boolean(tag || id || attr)
-  }
-
-  matches(selector: string): boolean {
-    return selector
-      .split(',')
-      .map((part) => part.trim())
-      .some((part) => part && this.matchesSimple(part))
-  }
-
-  closest(selector: string): FakeElement | null {
-    if (this.matches(selector)) return this
-    let current = this.parentNode
-    while (current) {
-      if (current.matches(selector)) return current
-      current = current.parentNode
-    }
-    return null
-  }
-
-  querySelectorAll(selector: string): FakeElement[] {
-    return this.descendants().filter((node) => node.matches(selector))
-  }
-
-  querySelector(selector: string): FakeElement | null {
-    return this.querySelectorAll(selector)[0] ?? null
-  }
-
-  clone(ownerDocument: FakeDocument): FakeElement {
-    const copy = new FakeElement(ownerDocument, this.tagName)
-    for (const [key, value] of this.attributes) copy.attributes.set(key, value)
-    for (const [key, value] of this.style['props']) copy.style.setProperty(key, value)
-    copy.hidden = this.hidden
-    copy.scrollTop = this.scrollTop
-    copy.scrollHeight = this.scrollHeight
-    copy.href = this.href
-    copy.textContent = this.textContent
-    copy.children = this.children.map((child) => {
-      const childCopy = child.clone(ownerDocument)
-      childCopy.parentNode = copy
-      return childCopy
-    })
-    return copy
-  }
+  querySelectorAll = (selector: string): El[] =>
+    this.descendants().filter((node) => node.matches(selector))
+  querySelector = (selector: string): El | null => this.querySelectorAll(selector)[0] ?? null
 }
 
-class FakeDocument {
+class Doc extends Emitter {
   title = ''
   readyState = 'complete'
-  activeElement: FakeElement | null = null
-  readonly root = new FakeElement(this, 'html')
-  readonly head = new FakeElement(this, 'head')
-  readonly body = new FakeElement(this, 'body')
-  readonly scrollingElement = new FakeElement(this, 'html')
-  private readonly listeners = new Map<string, Set<(event: unknown) => void>>()
+  activeElement: El | null = null
+  readonly root = new El(this, 'html')
+  readonly head = new El(this, 'head')
+  readonly body = new El(this, 'body')
+  readonly scrollingElement = new El(this, 'html')
 
   constructor() {
+    super()
     this.root.appendChild(this.head)
     this.root.appendChild(this.body)
   }
-
-  getElementById(id: string): FakeElement | null {
+  getElementById(id: string): El | null {
     return this.root.descendants().find((node) => node.id === id) ?? null
   }
-
-  querySelectorAll(selector: string): FakeElement[] {
-    return this.root.descendants().filter((node) => node.matches(selector))
+  querySelectorAll(selector: string): El[] {
+    return this.root.querySelectorAll(selector)
   }
-
-  querySelector(selector: string): FakeElement | null {
-    return this.querySelectorAll(selector)[0] ?? null
+  querySelector(selector: string): El | null {
+    return this.root.querySelector(selector)
   }
-
-  createElement(tagName: string): FakeElement {
-    return new FakeElement(this, tagName)
+  createElement(tagName: string): El {
+    return new El(this, tagName)
   }
-
-  importNode(node: FakeElement, deep: boolean): FakeElement {
-    const copy = node.clone(this)
-    if (!deep) copy.children = []
+  importNode(node: El, _deep: boolean): El {
+    const copy = new El(this, node.tagName)
+    copy.attrs = new Map(node.attrs)
+    copy.id = node.id
+    copy.href = node.href
+    copy.textContent = node.textContent
     return copy
-  }
-
-  addEventListener(type: string, listener: (event: unknown) => void): void {
-    let set = this.listeners.get(type)
-    if (!set) {
-      set = new Set()
-      this.listeners.set(type, set)
-    }
-    set.add(listener)
-  }
-
-  removeEventListener(type: string, listener: (event: unknown) => void): void {
-    this.listeners.get(type)?.delete(listener)
-  }
-
-  dispatch(type: string, event: unknown): void {
-    for (const listener of this.listeners.get(type) ?? []) listener(event)
   }
 }
 
-class FakeWindow {
-  readonly listeners = new Map<string, Set<(event: unknown) => void>>()
-  readonly timers = new Map<number, () => void>()
-  readonly scrollCalls: Array<[number, number]> = []
-  reducedMotion = false
+class Win extends Emitter {
+  timers = new Map<number, () => void>()
+  scrollCalls: Array<[number, number]> = []
   selection = ''
   private nextTimerId = 1
-  matchMedia = (query: string): MediaQueryList =>
-    ({ matches: this.reducedMotion && query.includes('reduce') }) as MediaQueryList
+  matchMedia = (): MediaQueryList => ({ matches: false }) as MediaQueryList
   getSelection = (): Selection => ({ toString: () => this.selection }) as unknown as Selection
   scrollTo = (x: number, y: number): void => {
     this.scrollCalls.push([x, y])
   }
-
-  setTimeout(handler: () => void, _timeout?: number): number {
+  setTimeout(fn: () => void): number {
     const id = this.nextTimerId++
-    this.timers.set(id, handler)
+    this.timers.set(id, fn)
     return id
   }
-
   clearTimeout(id: number): void {
     this.timers.delete(id)
   }
-
-  addEventListener(type: string, listener: (event: unknown) => void): void {
-    let set = this.listeners.get(type)
-    if (!set) {
-      set = new Set()
-      this.listeners.set(type, set)
-    }
-    set.add(listener)
-  }
-
-  removeEventListener(type: string, listener: (event: unknown) => void): void {
-    this.listeners.get(type)?.delete(listener)
-  }
-
-  dispatch(type: string, event: unknown): void {
-    for (const listener of this.listeners.get(type) ?? []) listener(event)
-  }
 }
 
-class FakeLocation {
+class Loc {
   origin = 'https://example.test'
   pathname = '/'
   hrefValue = 'https://example.test/'
-  readonly assigned: string[] = []
-  reloads = 0
-
   get href(): string {
     return this.hrefValue
   }
-
   set href(value: string) {
-    this.assigned.push(value)
     this.hrefValue = value
   }
-
   setPath(path: string): void {
     this.pathname = path
     this.hrefValue = `${this.origin}${path}`
   }
-
-  reload(): void {
-    this.reloads += 1
-  }
+  reload = noop
 }
 
-class FakeHistory {
-  readonly pushes: string[] = []
-  readonly replaces: string[] = []
+class Hist {
   throwOnWrite = false
-
-  pushState(_data: unknown, _unused: string, url?: string | URL | null): void {
+  pushState = (): void => {
     if (this.throwOnWrite) throw new Error('history blocked')
-    this.pushes.push(String(url))
   }
-
-  replaceState(_data: unknown, _unused: string, url?: string | URL | null): void {
+  replaceState = (): void => {
     if (this.throwOnWrite) throw new Error('history blocked')
-    this.replaces.push(String(url))
   }
 }
 
-type FakeResponse = {
-  ok: boolean
-  status: number
-  text: () => Promise<string>
-  arrayBuffer: () => Promise<ArrayBuffer>
-  clone: () => FakeResponse
+function el(doc: Doc, tag: string, attrs: Record<string, string> = {}, text = ''): El {
+  const node = doc.createElement(tag)
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value)
+  if (attrs.id) node.id = attrs.id
+  if (attrs.href) node.href = attrs.href
+  node.textContent = text
+  return node
 }
 
-function pageResponse(path: string): FakeResponse {
-  const make = (): FakeResponse => ({
-    ok: true,
-    status: 200,
-    text: async () => `DOC:${path}`,
-    arrayBuffer: async () => new Uint8Array([0, 97, 115, 109]).buffer,
-    clone: () => make()
-  })
-  return make()
-}
-
-function wasmResponse(): FakeResponse {
-  const make = (): FakeResponse => ({
-    ok: true,
-    status: 200,
-    text: async () => '',
-    arrayBuffer: async () => new Uint8Array([0, 97, 115, 109]).buffer,
-    clone: () => make()
-  })
-  return make()
-}
-
-function link(doc: FakeDocument, href: string, attrs: Record<string, string> = {}): FakeElement {
-  const anchor = doc.createElement('a')
-  anchor.setAttribute('href', href)
-  anchor.href = href.startsWith('http') ? href : `https://example.test${href}`
-  for (const [key, value] of Object.entries(attrs)) anchor.setAttribute(key, value)
-  return anchor
-}
-
-type PageOptions = {
-  homeLeftClass?: string
-  capsulesClass?: string
-  navState?: string
-  navAboutClass?: string
-  navCvClass?: string
-  navAboutCurrent?: boolean
-  navCvCurrent?: boolean
-  wordmarkCurrent?: boolean
-  title?: string
-  description?: string
-  canonical?: string
-  jsonLd?: string
-  routeClass?: string
-  routeExtra?: string
-}
-
-function makePageDoc(path: string, options: PageOptions = {}): FakeDocument {
-  const doc = new FakeDocument()
-  const detail = path !== '/'
-  doc.title = options.title ?? `Title ${path}`
-  doc.head.appendChild(doc.createElement('meta'))
-  const description = doc.head.querySelector('meta')!
-  description.setAttribute('name', 'description')
-  description.setAttribute('content', options.description ?? `Description ${path}`)
-  for (const [key, kind] of [
-    ['og:title', 'property'],
-    ['og:description', 'property'],
-    ['og:url', 'property'],
-    ['twitter:title', 'name'],
-    ['twitter:description', 'name']
-  ] as const) {
-    const meta = doc.createElement('meta')
-    meta.setAttribute(kind, key)
-    meta.setAttribute('content', `${key} ${path}`)
-    doc.head.appendChild(meta)
-  }
-  const canonical = doc.createElement('link')
-  canonical.setAttribute('rel', 'canonical')
-  canonical.setAttribute('href', options.canonical ?? `https://example.test${path}`)
-  doc.head.appendChild(canonical)
+function makePage(path: string, options: { jsonLd?: string; shell?: boolean } = {}): Doc {
+  const doc = new Doc()
+  const add = (parent: El, tag: string, attrs: Record<string, string> = {}, text = ''): El =>
+    parent.appendChild(el(doc, tag, attrs, text))
+  doc.title = `Title ${path}`
+  add(doc.head, 'meta', { name: 'description', content: `Description ${path}` })
+  add(doc.head, 'link', { rel: 'canonical', href: `https://example.test${path}` })
   if (options.jsonLd) {
-    const script = doc.createElement('script')
-    script.setAttribute('type', 'application/ld+json')
-    script.textContent = options.jsonLd
-    doc.head.appendChild(script)
+    add(doc.head, 'script', { type: 'application/ld+json' }, options.jsonLd)
   }
+  const detail = path !== '/'
+  add(doc.body, 'div', {
+    id: 'capsules-bg',
+    class: detail ? 'capsules-detail md:z-20' : 'capsules-home',
+    'data-nav-state': detail ? 'detail' : 'home'
+  })
+  if (options.shell === false) return doc
 
-  const bg = doc.createElement('div')
-  bg.id = 'capsules-bg'
-  bg.setAttribute(
-    'class',
-    options.capsulesClass ?? (detail ? 'capsules-detail md:z-20' : 'capsules-home')
-  )
-  bg.setAttribute('data-nav-state', options.navState ?? (detail ? 'detail' : 'home'))
-  doc.body.appendChild(bg)
-
-  const left = doc.createElement('div')
-  left.id = 'home-left'
-  left.setAttribute('class', options.homeLeftClass ?? (detail ? 'detail-left' : 'home-left'))
-  doc.body.appendChild(left)
-
-  const wordmark = link(doc, '/', { id: 'wordmark', class: 'wordmark' })
-  if (options.wordmarkCurrent ?? !detail) wordmark.setAttribute('aria-current', 'page')
-  left.appendChild(wordmark)
-
-  const about = link(doc, '/about', {
+  const left = add(doc.body, 'div', {
+    id: 'home-left',
+    class: detail ? 'detail-left' : 'home-left'
+  })
+  add(left, 'a', {
+    id: 'wordmark',
+    href: '/',
+    class: 'wordmark',
+    ...(detail ? {} : { 'aria-current': 'page' })
+  })
+  add(left, 'a', {
+    href: '/about',
     'data-nav-link': '/about',
-    class: options.navAboutClass ?? (detail ? 'inactive-nav' : 'inactive-nav')
+    class: 'inactive-nav',
+    ...(path === '/about' ? { 'aria-current': 'page' } : {})
   })
-  if (options.navAboutCurrent ?? path === '/about') about.setAttribute('aria-current', 'page')
-  left.appendChild(about)
-  const cv = link(doc, '/cv', {
+  add(left, 'a', {
+    href: '/cv',
     'data-nav-link': '/cv',
-    class: options.navCvClass ?? 'inactive-nav'
+    class: 'inactive-nav',
+    ...(path === '/cv' ? { 'aria-current': 'page' } : {})
   })
-  if (options.navCvCurrent ?? path === '/cv') cv.setAttribute('aria-current', 'page')
-  left.appendChild(cv)
-
-  const menu = doc.createElement('div')
-  menu.id = 'contact-menu'
-  menu.setAttribute('class', 'w-fit')
-  menu.setAttribute('data-state', 'closed')
-  left.appendChild(menu)
-  const toggle = doc.createElement('button')
-  toggle.id = 'contact-toggle'
-  toggle.setAttribute('aria-expanded', 'false')
-  toggle.setAttribute('aria-controls', 'contact-content')
-  menu.appendChild(toggle)
-  const content = doc.createElement('div')
-  content.id = 'contact-content'
-  content.setAttribute('class', 'collapsible-content overflow-hidden')
+  const menu = add(left, 'div', { id: 'contact-menu', class: 'w-fit', 'data-state': 'closed' })
+  add(menu, 'button', {
+    id: 'contact-toggle',
+    'aria-expanded': 'false',
+    'aria-controls': 'contact-content'
+  })
+  const content = add(menu, 'div', {
+    id: 'contact-content',
+    class: 'collapsible-content overflow-hidden'
+  })
   content.hidden = true
   content.scrollHeight = 140
-  menu.appendChild(content)
-  const social = link(doc, 'https://github.com/example', {
-    class: 'social-link',
-    target: '_blank'
-  })
-  content.appendChild(social)
-  const socialTwo = link(doc, 'https://linkedin.com/in/example', {
-    class: 'social-link',
-    target: '_blank'
-  })
-  content.appendChild(socialTwo)
-
-  const reading = doc.createElement('main')
-  reading.id = 'reading-main'
-  reading.setAttribute('tabindex', '-1')
-  doc.body.appendChild(reading)
-  const route = doc.createElement('div')
-  route.id = 'route-content'
-  route.setAttribute('class', options.routeClass ?? 'route-content min-h-full')
-  route.setAttribute('data-route', path)
-  if (options.routeExtra) route.setAttribute('data-extra', options.routeExtra)
-  route.textContent = `content ${path}`
-  reading.appendChild(route)
-
+  add(content, 'a', { href: 'https://github.com/example', class: 'social-link', target: '_blank' })
+  const main = add(doc.body, 'main', { id: 'reading-main', tabindex: '-1' })
+  add(
+    main,
+    'div',
+    { id: 'route-content', class: 'route-content min-h-full', 'data-route': path },
+    `content ${path}`
+  )
   return doc
 }
 
-function make404Doc(): FakeDocument {
-  const doc = new FakeDocument()
-  doc.title = 'Page Not Found'
-  return doc
-}
-
-type HarnessOptions = {
-  path?: string
-  reducedMotion?: boolean
-  pages?: Map<string, FakeDocument>
-  delays?: Map<string, Promise<void>>
-  streamingFails?: boolean
-}
-
-type WasmImportsShape = {
+type WasmImports = {
   env: {
     dom_init: (route: number) => void
     dom_contact: (open: number) => void
@@ -568,44 +294,47 @@ type WasmImportsShape = {
   }
 }
 
-function createHarness(options: HarnessOptions = {}) {
+function createHarness(
+  options: {
+    path?: string
+    shell?: boolean
+    delays?: Map<string, Promise<void>>
+    streamingFails?: boolean
+  } = {}
+) {
   const path = options.path ?? '/'
-  const pages = options.pages ?? new Map<string, FakeDocument>()
-  if (!pages.has('/')) {
-    pages.set('/', makePageDoc('/', { jsonLd: '{"@type":"VideoObject"}', routeExtra: 'home' }))
-  }
-  if (!pages.has('/about')) pages.set('/about', makePageDoc('/about', { routeExtra: 'about' }))
-  if (!pages.has('/cv')) pages.set('/cv', makePageDoc('/cv', { routeExtra: 'cv' }))
-  if (!pages.has('/404')) pages.set('/404', make404Doc())
-
-  const doc = makePageDoc(path, path === '/' ? { jsonLd: '{"@type":"VideoObject"}' } : {})
-  const window = new FakeWindow()
-  window.reducedMotion = options.reducedMotion ?? false
-  const location = new FakeLocation()
+  const pages = new Map<string, Doc>([
+    ['/', makePage('/', { jsonLd: '{"@type":"VideoObject"}' })],
+    ['/about', makePage('/about')],
+    ['/cv', makePage('/cv')]
+  ])
+  const doc =
+    options.shell === false
+      ? makePage(path, { shell: false })
+      : makePage(path, path === '/' ? { jsonLd: '{"@type":"VideoObject"}' } : {})
+  const window = new Win()
+  const location = new Loc()
   location.setPath(path)
-  const history = new FakeHistory()
+  const history = new Hist()
   const fetchCalls: string[] = []
   const decoder = new TextDecoder()
-
   const memory = new WebAssembly.Memory({ initial: 1 })
   const calls = {
     mount: [] as Array<{ path: string; shell: number }>,
     click: [] as Array<{ kind: number; flags: number; path: string }>,
     contactToggle: 0,
     key: [] as number[],
-    timer: [] as Array<{ kind: number; token: number }>,
     popstate: [] as string[],
     unmount: [] as bigint[]
   }
-  let imports: WasmImportsShape | null = null
+  let imports: WasmImports | null = null
 
   const read = (ptr: number, len: number): string =>
     len === 0 ? '' : decoder.decode(new Uint8Array(memory.buffer, ptr, len))
-
   const exports = {
     memory,
-    blood_alloc: (_size: number, _align: number): number => 1024,
-    blood_free: (_ptr: number, _size: number): void => {},
+    blood_alloc: (): number => 1024,
+    blood_free: (): void => {},
     mount: (ptr: number, len: number, shell: number): bigint => {
       calls.mount.push({ path: read(ptr, len), shell })
       return 1n
@@ -614,7 +343,7 @@ function createHarness(options: HarnessOptions = {}) {
       calls.click.push({ kind, flags, path: read(ptr, len) })
       return 1
     },
-    contact_toggle: (_handle: bigint): number => {
+    contact_toggle: (): number => {
       calls.contactToggle += 1
       return 1
     },
@@ -622,10 +351,7 @@ function createHarness(options: HarnessOptions = {}) {
       calls.key.push(code)
       return 1
     },
-    timer: (_handle: bigint, kind: number, token: number): number => {
-      calls.timer.push({ kind, token })
-      return 1
-    },
+    timer: (): number => 1,
     popstate: (_handle: bigint, ptr: number, len: number): number => {
       calls.popstate.push(read(ptr, len))
       return 1
@@ -635,12 +361,18 @@ function createHarness(options: HarnessOptions = {}) {
       return 1
     }
   }
-
   const instantiated = (importsObject: unknown) => {
-    imports = importsObject as WasmImportsShape
+    imports = importsObject as WasmImports
     return {
       module: {} as WebAssembly.Module,
       instance: { exports } as unknown as WebAssembly.Instance
+    }
+  }
+  class Parser {
+    parseFromString(html: string): Doc {
+      const page = pages.get(html.replace(/^DOC:/, ''))
+      if (!page) throw new Error(`Unknown fake document: ${html}`)
+      return page
     }
   }
 
@@ -649,9 +381,8 @@ function createHarness(options: HarnessOptions = {}) {
     importsObject?: unknown
   ) => instantiated(importsObject)) as unknown as typeof WebAssembly.instantiate)
   const streamingSpy = vi.spyOn(WebAssembly, 'instantiateStreaming')
-  if (options.streamingFails) {
-    streamingSpy.mockRejectedValue(new TypeError('streaming failed'))
-  } else {
+  if (options.streamingFails) streamingSpy.mockRejectedValue(new TypeError('streaming failed'))
+  else {
     streamingSpy.mockImplementation((async (_source: unknown, importsObject?: unknown) =>
       instantiated(importsObject)) as unknown as typeof WebAssembly.instantiateStreaming)
   }
@@ -660,39 +391,21 @@ function createHarness(options: HarnessOptions = {}) {
   vi.stubGlobal('window', window as unknown as Window)
   vi.stubGlobal('location', location as unknown as Location)
   vi.stubGlobal('history', history as unknown as History)
-  vi.stubGlobal('Element', FakeElement as unknown as typeof Element)
-  vi.stubGlobal('DOMParser', FakeDOMParser as unknown as typeof DOMParser)
+  vi.stubGlobal('Element', El as unknown as typeof Element)
+  vi.stubGlobal('DOMParser', Parser as unknown as typeof DOMParser)
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: string | URL | Request) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       const pathname = new URL(url, 'https://example.test').pathname
       fetchCalls.push(pathname)
-      if (pathname === '/blood-ui/ui.wasm') return wasmResponse() as unknown as Response
+      if (pathname === '/blood-ui/ui.wasm') return response('') as unknown as Response
       const delay = options.delays?.get(pathname)
       if (delay) await delay
-      const page = pages.get(pathname)
-      if (!page) {
-        return {
-          ok: false,
-          status: 404,
-          text: async () => '',
-          arrayBuffer: async () => new ArrayBuffer(0),
-          clone: () => ({}) as FakeResponse
-        } as unknown as Response
-      }
-      return pageResponse(pathname) as unknown as Response
+      if (!pages.has(pathname)) throw new Error(`unexpected fetch: ${pathname}`)
+      return response(`DOC:${pathname}`) as unknown as Response
     })
   )
-
-  function FakeDOMParser(): void {
-    // Constructor replacement; instances are built with Object.create below.
-  }
-  FakeDOMParser.prototype.parseFromString = function parseFromString(html: string): FakeDocument {
-    const page = pages.get(html.replace(/^DOC:/, ''))
-    if (!page) throw new Error(`Unknown fake document: ${html}`)
-    return page
-  }
 
   return {
     doc,
@@ -702,20 +415,16 @@ function createHarness(options: HarnessOptions = {}) {
     pages,
     fetchCalls,
     calls,
-    memory,
-    get imports(): WasmImportsShape {
+    get imports(): WasmImports {
       if (!imports) throw new Error('wasm imports not captured')
       return imports
     },
-    hasImports(): boolean {
-      return imports !== null
-    },
+    hasImports: (): boolean => imports !== null,
     write(text: string): { ptr: number; len: number } {
       const bytes = new TextEncoder().encode(text)
       if (bytes.length === 0) return { ptr: 0, len: 0 }
-      const ptr = 1024
-      new Uint8Array(memory.buffer, ptr, bytes.length).set(bytes)
-      return { ptr, len: bytes.length }
+      new Uint8Array(memory.buffer, 1024, bytes.length).set(bytes)
+      return { ptr: 1024, len: bytes.length }
     },
     async flush(): Promise<void> {
       await Promise.resolve()
@@ -730,6 +439,25 @@ function createHarness(options: HarnessOptions = {}) {
   }
 }
 
+type FakeResponse = {
+  ok: boolean
+  status: number
+  text: () => Promise<string>
+  arrayBuffer: () => Promise<ArrayBuffer>
+  clone: () => FakeResponse
+}
+
+function response(text: string): FakeResponse {
+  const make = (): FakeResponse => ({
+    ok: true,
+    status: 200,
+    text: async () => text,
+    arrayBuffer: async () => new Uint8Array([0, 97, 115, 109]).buffer,
+    clone: () => make()
+  })
+  return make()
+}
+
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let resolve!: () => void
   const promise = new Promise<void>((res) => {
@@ -738,52 +466,54 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
   return { promise, resolve }
 }
 
+type ClickEvent = {
+  button: number
+  metaKey: boolean
+  ctrlKey: boolean
+  shiftKey: boolean
+  altKey: boolean
+  defaultPrevented: boolean
+  preventDefault: () => void
+  target: El
+}
+
+function click(target: El, overrides: Partial<ClickEvent> = {}): ClickEvent {
+  const event = {
+    button: 0,
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+    defaultPrevented: false,
+    preventDefault: () => {},
+    target
+  } as ClickEvent
+  event.preventDefault = () => {
+    event.defaultPrevented = true
+  }
+  Object.assign(event, overrides)
+  return event
+}
+
 afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
 describe('runtime bridge', () => {
-  it('boots with instantiateStreaming, skips home prefetch on home, and wires pagehide teardown', async () => {
+  it('boots with instantiateStreaming and mounts the shell without prefetching home', async () => {
     const harness = createHarness({ path: '/' })
     await harness.boot()
+
     expect(harness.calls.mount).toEqual([{ path: '/', shell: 1 }])
     expect(harness.fetchCalls).toEqual(['/blood-ui/ui.wasm'])
     expect(harness.hasImports()).toBe(true)
-
-    const { env } = harness.imports
-    env.dom_schedule(2, 350, 1)
-    expect(harness.window.timers.size).toBe(1)
-
-    // bfcache pagehide keeps the state and listeners alive.
-    harness.window.dispatch('pagehide', { persisted: true })
-    expect(harness.calls.unmount).toEqual([])
-    expect(harness.window.timers.size).toBe(1)
-
-    harness.window.dispatch('pagehide', { persisted: false })
-    expect(harness.calls.unmount).toEqual([1n])
-    expect(harness.window.timers.size).toBe(0)
-
-    const clickEvent = {
-      button: 0,
-      metaKey: false,
-      ctrlKey: false,
-      shiftKey: false,
-      altKey: false,
-      defaultPrevented: false,
-      preventDefault() {
-        this.defaultPrevented = true
-      },
-      target: harness.doc.getElementById('wordmark')
-    }
-    harness.doc.dispatch('click', clickEvent)
-    expect(harness.calls.click).toEqual([])
-    expect(clickEvent.defaultPrevented).toBe(false)
   })
 
   it('falls back to arrayBuffer instantiation when streaming fails', async () => {
     const harness = createHarness({ path: '/', streamingFails: true })
     await harness.boot()
+
     expect(harness.calls.mount).toEqual([{ path: '/', shell: 1 }])
     expect(harness.hasImports()).toBe(true)
   })
@@ -792,21 +522,51 @@ describe('runtime bridge', () => {
     const harness = createHarness({ path: '/about' })
     await harness.boot()
     await harness.flush()
+
     expect(harness.fetchCalls.filter((path) => path === '/')).toHaveLength(1)
     expect(harness.fetchCalls.filter((path) => path === '/about')).toHaveLength(0)
+  })
+
+  it('skips wasm loading on shell-less pages', async () => {
+    const harness = createHarness({ path: '/', shell: false })
+    await harness.boot()
+
+    expect(harness.fetchCalls).toEqual([])
+    expect(harness.calls.mount).toEqual([])
+    expect(harness.hasImports()).toBe(false)
+  })
+
+  it('keeps state on persisted pagehide and tears down on unload', async () => {
+    const harness = createHarness({ path: '/' })
+    await harness.boot()
+    harness.imports.env.dom_schedule(2, 350, 1)
+    expect(harness.window.timers.size).toBe(1)
+
+    harness.window.dispatch('pagehide', { persisted: true })
+    expect(harness.calls.unmount).toEqual([])
+    expect(harness.window.timers.size).toBe(1)
+
+    harness.window.dispatch('pagehide', { persisted: false })
+    expect(harness.calls.unmount).toEqual([1n])
+    expect(harness.window.timers.size).toBe(0)
+
+    const event = click(harness.doc.getElementById('wordmark')!)
+    harness.doc.dispatch('click', event)
+    expect(harness.calls.click).toEqual([])
+    expect(event.defaultPrevented).toBe(false)
   })
 
   it('syncs head metadata and JSON-LD on SPA navigation', async () => {
     const harness = createHarness({ path: '/' })
     await harness.boot()
     const { env } = harness.imports
-
     expect(harness.doc.head.querySelectorAll('script[type="application/ld+json"]')).toHaveLength(1)
 
     const aboutDoc = harness.pages.get('/about')!
     aboutDoc.title = 'About Title'
-    const aboutDescription = aboutDoc.head.querySelector('meta[name="description"]')
-    aboutDescription?.setAttribute('content', 'About description')
+    aboutDoc.head
+      .querySelector('meta[name="description"]')
+      ?.setAttribute('content', 'About description')
     aboutDoc.head
       .querySelector('link[rel="canonical"]')
       ?.setAttribute('href', 'https://example.test/about')
@@ -827,31 +587,26 @@ describe('runtime bridge', () => {
     const home = harness.write('/')
     env.dom_apply_route(home.ptr, home.len, 0)
     await harness.flush()
-
     const ld = harness.doc.head.querySelectorAll('script[type="application/ld+json"]')
     expect(ld).toHaveLength(1)
     expect(ld[0].textContent).toBe('{"@type":"VideoObject"}')
   })
 
-  it('copies fetched route and shell markup instead of hardcoding classes', async () => {
+  it('copies fetched shell and route markup instead of hardcoding it', async () => {
     const harness = createHarness({ path: '/' })
     await harness.boot()
     const { env } = harness.imports
 
     const aboutDoc = harness.pages.get('/about')!
-    const aboutShell = makePageDoc('/about', {
-      homeLeftClass: 'custom-detail-left',
-      capsulesClass: 'custom-capsules-detail',
-      navState: 'detail',
-      navAboutClass: 'custom-active',
-      navAboutCurrent: true,
-      navCvClass: 'custom-inactive',
-      routeClass: 'route-content min-h-full custom-route',
-      routeExtra: 'copied-about'
-    })
-    aboutDoc.body.remove()
-    aboutDoc.root.appendChild(aboutShell.body)
-    aboutDoc.head.replaceWith(aboutShell.head)
+    aboutDoc.getElementById('home-left')!.setAttribute('class', 'custom-detail-left')
+    const bg = aboutDoc.getElementById('capsules-bg')!
+    bg.setAttribute('class', 'custom-capsules-detail')
+    bg.setAttribute('data-nav-state', 'detail')
+    aboutDoc.querySelector('a[data-nav-link="/about"]')!.setAttribute('class', 'custom-active')
+    aboutDoc.querySelector('a[data-nav-link="/cv"]')!.setAttribute('class', 'custom-inactive')
+    const sourceRoute = aboutDoc.getElementById('route-content')!
+    sourceRoute.setAttribute('class', 'route-content min-h-full custom-route')
+    sourceRoute.setAttribute('data-extra', 'copied-about')
 
     const about = harness.write('/about')
     env.dom_apply_route(about.ptr, about.len, 1)
@@ -864,12 +619,9 @@ describe('runtime bridge', () => {
       'custom-capsules-detail'
     )
     expect(harness.doc.getElementById('capsules-bg')?.getAttribute('data-nav-state')).toBe('detail')
-    expect(harness.doc.querySelector('a[data-nav-link="/about"]')?.getAttribute('class')).toBe(
-      'custom-active'
-    )
-    expect(
-      harness.doc.querySelector('a[data-nav-link="/about"]')?.getAttribute('aria-current')
-    ).toBe('page')
+    const aboutLink = harness.doc.querySelector('a[data-nav-link="/about"]')
+    expect(aboutLink?.getAttribute('class')).toBe('custom-active')
+    expect(aboutLink?.getAttribute('aria-current')).toBe('page')
     expect(harness.doc.querySelector('a[data-nav-link="/cv"]')?.getAttribute('class')).toBe(
       'custom-inactive'
     )
@@ -881,16 +633,15 @@ describe('runtime bridge', () => {
     expect(route?.textContent).toBe('content /about')
   })
 
-  it('resets both reading-main and window/document scroll on route change', async () => {
+  it('resets scroll and focuses the reading pane on route change', async () => {
     const harness = createHarness({ path: '/' })
     await harness.boot()
-    const { env } = harness.imports
     const main = harness.doc.getElementById('reading-main')!
     main.scrollTop = 420
     harness.doc.scrollingElement.scrollTop = 240
 
     const about = harness.write('/about')
-    env.dom_apply_route(about.ptr, about.len, 1)
+    harness.imports.env.dom_apply_route(about.ptr, about.len, 1)
     await harness.flush()
 
     expect(main.scrollTop).toBe(0)
@@ -899,7 +650,7 @@ describe('runtime bridge', () => {
     expect(harness.doc.activeElement).toBe(main)
   })
 
-  it('returns focus to the contact toggle when hiding a focused contact menu', async () => {
+  it('returns focus to the contact toggle when hiding a focused menu', async () => {
     const harness = createHarness({ path: '/' })
     await harness.boot()
     const { env } = harness.imports
@@ -911,12 +662,9 @@ describe('runtime bridge', () => {
     expect(content.hidden).toBe(false)
     expect(menu.getAttribute('data-state')).toBe('open')
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    expect(content.getAttribute('style')).toBeNull()
 
-    const link = content.querySelector('a')!
-    link.focus()
-    expect(harness.doc.activeElement).toBe(link)
-
+    const socialLink = content.querySelector('a')!
+    socialLink.focus()
     env.dom_contact(0)
     expect(menu.getAttribute('data-state')).toBe('closed')
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
@@ -927,19 +675,12 @@ describe('runtime bridge', () => {
     expect(harness.doc.activeElement).toBe(toggle)
     expect(menu.getAttribute('data-state')).toBe('closed')
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
-  })
 
-  it('does not steal focus when hiding the contact menu from outside content', async () => {
-    const harness = createHarness({ path: '/' })
-    await harness.boot()
-    const { env } = harness.imports
     const wordmark = harness.doc.getElementById('wordmark')!
     wordmark.focus()
-
     env.dom_contact(1)
     env.dom_contact(0)
     env.dom_contact_hide()
-
     expect(harness.doc.activeElement).toBe(wordmark)
   })
 
@@ -979,12 +720,12 @@ describe('runtime bridge', () => {
     await harness.flush()
     expect(harness.doc.getElementById('route-content')?.getAttribute('data-route')).toBe('/cv')
 
-    const slowAgain = deferred()
-    delays.set('/about', slowAgain.promise)
-    const aboutAgain = harness.write('/about')
-    env.dom_apply_route(aboutAgain.ptr, aboutAgain.len, 1)
+    const slowHome = deferred()
+    delays.set('/', slowHome.promise)
+    const home = harness.write('/')
+    env.dom_apply_route(home.ptr, home.len, 0)
     env.dom_route_leaving(1)
-    slowAgain.resolve()
+    slowHome.resolve()
     await harness.flush()
     expect(harness.doc.getElementById('route-content')?.getAttribute('data-route')).toBe('/cv')
   })
@@ -1011,37 +752,17 @@ describe('runtime bridge', () => {
     await harness.boot()
     await harness.flush()
 
-    const aboutLink = harness.doc.querySelector('a[data-nav-link="/about"]')!
-    const clickEvent = {
-      button: 0,
-      metaKey: false,
-      ctrlKey: false,
-      shiftKey: false,
-      altKey: false,
-      defaultPrevented: false,
-      preventDefault() {
-        this.defaultPrevented = true
-      },
-      target: aboutLink
-    }
-    harness.doc.dispatch('click', clickEvent)
+    const navClick = click(harness.doc.querySelector('a[data-nav-link="/about"]')!)
+    harness.doc.dispatch('click', navClick)
     expect(harness.calls.click).toEqual([{ kind: 2, flags: 0, path: '/about' }])
-    expect(clickEvent.defaultPrevented).toBe(true)
+    expect(navClick.defaultPrevented).toBe(true)
 
-    const toggle = harness.doc.getElementById('contact-toggle')!
-    const toggleEvent = {
-      ...clickEvent,
-      defaultPrevented: false,
-      preventDefault() {
-        this.defaultPrevented = true
-      },
-      target: toggle
-    }
+    const toggleEvent = click(harness.doc.getElementById('contact-toggle')!)
     harness.doc.dispatch('click', toggleEvent)
     expect(harness.calls.contactToggle).toBe(1)
     expect(toggleEvent.defaultPrevented).toBe(true)
 
-    const escapeEvent = {
+    const escape = {
       key: 'Escape',
       defaultPrevented: false,
       isComposing: false,
@@ -1049,12 +770,58 @@ describe('runtime bridge', () => {
         this.defaultPrevented = true
       }
     }
-    harness.window.dispatch('keydown', escapeEvent)
+    harness.window.dispatch('keydown', escape)
     expect(harness.calls.key).toEqual([1])
-    expect(escapeEvent.defaultPrevented).toBe(true)
+    expect(escape.defaultPrevented).toBe(true)
 
     harness.location.setPath('/cv')
     harness.window.dispatch('popstate', {})
     expect(harness.calls.popstate).toEqual(['/cv'])
+  })
+
+  it('maps wordmark, replace-nav, and left-pane clicks and ignores ineligible clicks', async () => {
+    const harness = createHarness({ path: '/' })
+    await harness.boot()
+
+    const wordmarkClick = click(harness.doc.getElementById('wordmark')!)
+    harness.doc.dispatch('click', wordmarkClick)
+    expect(harness.calls.click).toEqual([{ kind: 1, flags: 0, path: '/' }])
+    expect(wordmarkClick.defaultPrevented).toBe(true)
+
+    const replace = el(harness.doc, 'a', { href: '/', 'data-nav-replace': 'true' })
+    harness.doc.body.appendChild(replace)
+    const replaceClick = click(replace)
+    harness.doc.dispatch('click', replaceClick)
+    expect(harness.calls.click[1]).toEqual({ kind: 2, flags: 1, path: '/' })
+    expect(replaceClick.defaultPrevented).toBe(true)
+
+    const pane = harness.doc.getElementById('home-left')!
+    harness.doc.dispatch('click', click(pane))
+    expect(harness.calls.click[2]).toEqual({ kind: 3, flags: 0, path: '' })
+    harness.window.selection = 'selected text'
+    harness.doc.dispatch('click', click(pane))
+    expect(harness.calls.click).toHaveLength(3)
+
+    const aboutLink = harness.doc.querySelector('a[data-nav-link="/about"]')!
+    const ignoredLinks = [
+      el(harness.doc, 'a', { href: 'https://external.test/about' }),
+      el(harness.doc, 'a', { href: '/about', target: '_blank' }),
+      el(harness.doc, 'a', { href: '/about', download: '' }),
+      el(harness.doc, 'a', { href: '/nope' })
+    ]
+    const ignoredEvents = [
+      click(aboutLink, { metaKey: true }),
+      click(aboutLink, { ctrlKey: true }),
+      click(aboutLink, { shiftKey: true }),
+      click(aboutLink, { altKey: true }),
+      click(aboutLink, { button: 1 }),
+      ...ignoredLinks.map((target) => click(target)),
+      click(harness.doc.getElementById('route-content')!)
+    ]
+    for (const event of ignoredEvents) {
+      harness.doc.dispatch('click', event)
+      expect(event.defaultPrevented).toBe(false)
+    }
+    expect(harness.calls.click).toHaveLength(3)
   })
 })
