@@ -42,7 +42,7 @@ export function staticMarkdownPlugin(): Plugin {
     const normalized = file.replaceAll('\\', '/')
     return (
       normalized.includes('src/data/') ||
-      normalized.endsWith('src/blood-site/site-data.ts') ||
+      normalized.endsWith('content/site.json') ||
       normalized.endsWith('src/lib/markdown/render.ts') ||
       normalized.endsWith('src/lib/site.ts')
     )

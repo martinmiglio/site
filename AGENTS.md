@@ -14,6 +14,7 @@ Personal site for Martin Miglio. Single app, not a monorepo. Static site on Clou
 - App infra (stages, domains, runtime) → `alchemy.run.ts`
 - CI deploy credentials → `stacks/github.ts`
 - Deploy/CI behavior → `.github/workflows/`
+- Content data → `content/site.json`
 
 ## Opinions
 

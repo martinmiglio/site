@@ -16,6 +16,10 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - uses: ./.github/actions/setup-blood
+        with:
+          build: markup
+
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest

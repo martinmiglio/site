@@ -1,7 +1,7 @@
-import { formatMonthYear } from '../../blood-site/site-data'
 import { CONTACT } from '../../data/contact'
 import { RESUME_DATA } from '../../data/resume-data'
 import {
+  formatMonthYear,
   groupBadges,
   groupConsecutiveRoles,
   groupSpan,

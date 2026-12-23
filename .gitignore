@@ -448,3 +448,7 @@ count.txt
 /public/llms-full.txt
 
 .wrangler
+
+# build-time Blood wasm artifacts (built by CI/deploy or `bun run build:blood-*`)
+/blood-ui/markup.wasm
+/src/blood-worker/worker.wasm

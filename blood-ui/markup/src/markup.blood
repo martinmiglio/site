@@ -290,50 +290,141 @@ priv fn build_company_group_card(group: WorkGroup) -> CompanyGroupCardTemplate {
     }
 }
 
-priv fn build_work_cards(data: SiteData) -> Vec<WorkCardItem> {
-    let cards: Vec<WorkCardItem> = Vec.with_capacity(data.work_groups.len())
-    let count: u64 = 0
-    for i in 0..data.work_groups.len() {
-        let group: WorkGroup = data.work_groups[i]
+priv const MONTH_NAMES: [str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+]
+
+/// `YYYY-MM` (or `YYYY`, or `present`) → the same labels the TypeScript
+/// formatter produces for markdown/resume output.
+priv fn format_month_year(value: str) -> str {
+    if value == "present" {
+        return "Present"
+    }
+    let n: u64 = value.len()
+    if n == 4 {
+        return value.clone()
+    }
+    let dash: u64 = n
+    for i in 0..n {
+        if value.byte(i) == '-' {
+            dash = i
+            break
+        }
+    }
+    if dash == n || dash == 0 || dash + 1 >= n {
+        return value.clone()
+    }
+    let month: u64 = 0
+    for i in dash + 1..n {
+        let c: u8 = value.byte(i)
+        if c < '0' || c > '9' {
+            return value.clone()
+        }
+        month = month * 10 + (c - '0').to_u64()
+    }
+    if month < 1 || month > 12 {
+        return value.clone()
+    }
+    let out: str = std.text.with_capacity(n + 12)
+    std.text.push(mut out, MONTH_NAMES[month - 1].clone())
+    std.text.push(mut out, " ")
+    std.text.push(mut out, value[0..dash])
+    out
+}
+
+priv fn view_role(entry: RawWork) -> WorkRole {
+    WorkRole {
+        title: entry.title.clone(),
+        start_label: format_month_year(entry.start),
+        end_label: format_month_year(entry.end),
+        highlights: entry.highlights.clone(),
+    }
+}
+
+/// Collapses adjacent roles at the same company into one card and unions their
+/// badges in first-seen order, matching `groupConsecutiveRoles`/`groupBadges`.
+priv fn build_work_groups(resume: RawResume) -> Vec<WorkGroup> {
+    let groups: Vec<WorkGroup> = Vec.with_capacity(resume.work.len())
+    for i in 0..resume.work.len() {
+        let entry: RawWork = resume.work[i]
+        let new_group: bool = groups.len() == 0
+        if !new_group {
+            let last: u64 = groups.len() - 1
+            if groups[last].company != entry.company {
+                new_group = true
+            }
+        }
+        if new_group {
+            groups.push(WorkGroup {
+                company: entry.company.clone(),
+                link: entry.link.clone(),
+                badges: Vec.new(),
+                roles: Vec.new(),
+            })
+        }
+        let last_idx: u64 = groups.len() - 1
+        for badge in entry.badges {
+            if !groups[last_idx].badges.contains(badge) {
+                groups[last_idx].badges.push(badge.clone())
+            }
+        }
+        groups[last_idx].roles.push(view_role(entry))
+    }
+    groups
+}
+
+priv fn build_work_cards(groups: Vec<WorkGroup>) -> Vec<WorkCardItem> {
+    let cards: Vec<WorkCardItem> = Vec.with_capacity(groups.len())
+    for i in 0..groups.len() {
+        let group: WorkGroup = groups[i]
         if group.roles.len() > 1 {
             let card: SafeHtml = blood_ui.render(build_company_group_card(group))
             cards.push(WorkCardItem {
-                has_prev: count > 0,
+                has_prev: cards.len() > 0,
                 card,
             })
-            count += 1
         } else if group.roles.len() == 1 {
             let role: WorkRole = group.roles[0]
             let card: SafeHtml = blood_ui.render(build_role_card(group, role))
             cards.push(WorkCardItem {
-                has_prev: count > 0,
+                has_prev: cards.len() > 0,
                 card,
             })
-            count += 1
         }
     }
     cards
 }
 
-priv fn build_education_cards(data: SiteData) -> Vec<EducationCardTemplate> {
-    let cards: Vec<EducationCardTemplate> = Vec.with_capacity(data.education.len())
-    for i in 0..data.education.len() {
-        let education: EducationItem = data.education[i]
+priv fn build_education_cards(resume: RawResume) -> Vec<EducationCardTemplate> {
+    let cards: Vec<EducationCardTemplate> = Vec.with_capacity(resume.education.len())
+    for i in 0..resume.education.len() {
+        let education: RawEducation = resume.education[i]
         cards.push(EducationCardTemplate {
             has_prev: i > 0,
             school: education.school.clone(),
             degree: education.degree.clone(),
-            start_label: education.start_label.clone(),
-            end_label: education.end_label.clone(),
+            start_label: format_month_year(education.start),
+            end_label: format_month_year(education.end),
         })
     }
     cards
 }
 
-priv fn build_skill_cards(data: SiteData) -> Vec<SkillCardTemplate> {
-    let cards: Vec<SkillCardTemplate> = Vec.with_capacity(data.skills.len())
-    for i in 0..data.skills.len() {
-        let skill: SkillItem = data.skills[i]
+priv fn build_skill_cards(resume: RawResume) -> Vec<SkillCardTemplate> {
+    let cards: Vec<SkillCardTemplate> = Vec.with_capacity(resume.skills.len())
+    for i in 0..resume.skills.len() {
+        let skill: SkillItem = resume.skills[i]
         cards.push(SkillCardTemplate {
             has_prev: i > 0,
             label: skill.label.clone(),
@@ -343,14 +434,14 @@ priv fn build_skill_cards(data: SiteData) -> Vec<SkillCardTemplate> {
     cards
 }
 
-priv fn build_project_cards(data: SiteData) -> Vec<ProjectCardTemplate> {
-    let cards: Vec<ProjectCardTemplate> = Vec.with_capacity(data.projects.len())
-    for i in 0..data.projects.len() {
-        let project: ProjectItem = data.projects[i]
+priv fn build_project_cards(resume: RawResume) -> Vec<ProjectCardTemplate> {
+    let cards: Vec<ProjectCardTemplate> = Vec.with_capacity(resume.projects.len())
+    for i in 0..resume.projects.len() {
+        let project: RawProject = resume.projects[i]
         cards.push(ProjectCardTemplate {
             has_prev: i > 0,
             title: project.title.clone(),
-            href: project.href.clone(),
+            href: project.link.href.clone(),
             badges: build_badges(project.tech_stack),
             description: project.description.clone(),
         })
@@ -361,21 +452,22 @@ priv fn build_project_cards(data: SiteData) -> Vec<ProjectCardTemplate> {
 priv fn build_about_page(data: SiteData) -> AboutPageTemplate {
     AboutPageTemplate {
         sticky_back: build_sticky_back(),
-        name: data.name.clone(),
-        location_link: data.location_link.clone(),
-        location: data.location.clone(),
-        summary: data.summary.clone(),
+        name: data.resume.name.clone(),
+        location_link: data.resume.location_link.clone(),
+        location: data.resume.location.clone(),
+        summary: data.resume.summary.clone(),
         globe_icon: globe_icon("h-4 w-4"),
     }
 }
 
 priv fn build_cv_page(data: SiteData) -> CvPageTemplate {
+    let groups: Vec<WorkGroup> = build_work_groups(data.resume)
     CvPageTemplate {
         sticky_back: build_sticky_back(),
-        work_cards: build_work_cards(data),
-        education: build_education_cards(data),
-        skills: build_skill_cards(data),
-        projects: build_project_cards(data),
+        work_cards: build_work_cards(groups),
+        education: build_education_cards(data.resume),
+        skills: build_skill_cards(data.resume),
+        projects: build_project_cards(data.resume),
         sticky_download: build_sticky_download(),
     }
 }

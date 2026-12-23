@@ -1,42 +1,57 @@
-/// View-model structs decoded from the build-time site-data JSON.
+/// Raw content structs decoded directly from `content/site.json`, plus the
+/// derived view-model structs used by the markup templates.
 namespace blood_ui
 
 @derive(std.Json)
-priv struct EducationItem {
+priv struct RawEducation {
     priv school: str
     priv degree: str
-    priv start_label: str
-    priv end_label: str
+    priv start: str
+    priv end: str
 }
 
 @derive(std.Json)
-priv struct WorkRole {
+priv struct RawWork {
+    priv company: str
+    priv link: str
+    priv badges: Vec<str>
     priv title: str
-    priv start_label: str
-    priv end_label: str
+    priv start: str
+    priv end: str
     priv highlights: Vec<str>
 }
 
 @derive(std.Json)
-priv struct WorkGroup {
-    priv company: str
-    priv link: str
-    priv badges: Vec<str>
-    priv roles: Vec<WorkRole>
+priv struct RawProjectLink {
+    priv href: str
+}
+
+@derive(std.Json)
+priv struct RawProject {
+    @std.Json(rename_all: "camelCase")
+    priv title: str
+    priv tech_stack: Vec<str>
+    priv description: str
+    priv link: RawProjectLink
+}
+
+@derive(std.Json)
+priv struct RawResume {
+    @std.Json(rename_all: "camelCase")
+    priv name: str
+    priv location: str
+    priv location_link: str
+    priv summary: str
+    priv education: Vec<RawEducation>
+    priv work: Vec<RawWork>
+    priv skills: Vec<SkillItem>
+    priv projects: Vec<RawProject>
 }
 
 @derive(std.Json)
 priv struct SkillItem {
     priv label: str
     priv details: str
-}
-
-@derive(std.Json)
-priv struct ProjectItem {
-    priv title: str
-    priv href: str
-    priv tech_stack: Vec<str>
-    priv description: str
 }
 
 @derive(std.Json)
@@ -48,13 +63,34 @@ priv struct SocialItem {
 
 @derive(std.Json)
 priv struct SiteData {
-    priv name: str
-    priv location: str
-    priv location_link: str
-    priv summary: str
-    priv education: Vec<EducationItem>
-    priv work_groups: Vec<WorkGroup>
-    priv skills: Vec<SkillItem>
-    priv projects: Vec<ProjectItem>
+    priv resume: RawResume
     priv social: Vec<SocialItem>
+}
+
+priv struct EducationItem {
+    priv school: str
+    priv degree: str
+    priv start_label: str
+    priv end_label: str
+}
+
+priv struct WorkRole {
+    priv title: str
+    priv start_label: str
+    priv end_label: str
+    priv highlights: Vec<str>
+}
+
+priv struct WorkGroup {
+    priv company: str
+    priv link: str
+    priv badges: Vec<str>
+    priv roles: Vec<WorkRole>
+}
+
+priv struct ProjectItem {
+    priv title: str
+    priv href: str
+    priv tech_stack: Vec<str>
+    priv description: str
 }

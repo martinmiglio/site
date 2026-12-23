@@ -20,6 +20,3 @@ cd "$here/markup"
 BLOOD_WASM_LD="${WASM_LD:-/usr/bin/wasm-ld-23}" \
   "$blood" --db "$db" build blood_ui_markup --emit cdylib --target wasm32-unknown-unknown -o "$out"
 ls -lh "$out"
-bash "$here/manifest.sh" --write blood-ui/source.sha256 \
-  .blood-version \
-  blood-ui/markup/package.blood blood-ui/markup/src

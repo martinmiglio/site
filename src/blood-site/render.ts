@@ -2,13 +2,12 @@ import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getSiteUrl, normalizeSiteUrl } from '../lib/site'
-import { getSiteDataJson } from './site-data'
 
 /**
  * Synchronous build-time adapter for the Blood markup renderer in
  * `blood-ui/markup.wasm` (build-only, not served). All HTML, head/SEO, icons
  * and sitemap markup are owned by the `blood-ui/markup` package; this module
- * only marshals UTF-8 slices and the site-data JSON across the wasm ABI.
+ * only marshals UTF-8 slices and the raw content/site.json across the wasm ABI.
  */
 
 export const ROUTES = ['/', '/about', '/cv'] as const
@@ -62,6 +61,29 @@ function wasmPathCandidates(): string[] {
 
 let wasmModule: WebAssembly.Module | null = null
 let wasmExports: WasmExports | null = null
+let siteDataJson: string | null = null
+
+function siteDataPathCandidates(): string[] {
+  const candidates = [resolve(process.cwd(), 'content/site.json')]
+  try {
+    candidates.push(fileURLToPath(new URL('../../content/site.json', import.meta.url)))
+  } catch {
+    // import.meta.url may not be a file URL when bundled; cwd covers the build.
+  }
+  return candidates
+}
+
+/** Raw content JSON, passed directly to the Blood renderer. */
+function getSiteDataJson(): string {
+  if (siteDataJson !== null) return siteDataJson
+  const candidates = siteDataPathCandidates()
+  const siteDataPath = candidates.find((candidate) => existsSync(candidate))
+  if (!siteDataPath) {
+    throw new Error(`[blood-site] missing content/site.json; looked in: ${candidates.join(', ')}`)
+  }
+  siteDataJson = readFileSync(siteDataPath, 'utf8')
+  return siteDataJson
+}
 
 function loadWasm(): WasmExports {
   if (wasmExports) return wasmExports
