@@ -31,16 +31,12 @@ describe('og:video artifact', () => {
   const video = readFileSync(VIDEO)
   const boxes = topLevelBoxes(video)
 
-  it('is committed and under the 300 KB budget', () => {
-    expect(video.byteLength).toBeGreaterThan(0)
+  it('stays under the 300 KB budget', () => {
     expect(video.byteLength).toBeLessThan(MAX_BYTES)
   })
 
-  it('starts with an MP4 ftyp box', () => {
-    expect(boxes[0]).toMatchObject({ type: 'ftyp', offset: 0 })
-  })
-
-  it('puts moov before mdat (+faststart)', () => {
+  it('is an MP4 with moov before mdat (+faststart)', () => {
+    expect(boxes[0]?.type).toBe('ftyp')
     const moov = boxes.findIndex((box) => box.type === 'moov')
     const mdat = boxes.findIndex((box) => box.type === 'mdat')
     expect(moov).toBeGreaterThan(-1)

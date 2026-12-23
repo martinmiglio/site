@@ -12,15 +12,13 @@ import {
   renderLlmsTxt
 } from './render'
 
-const OUTPUTS = {
-  'index.md': renderHome,
-  'about.md': renderAbout,
-  'cv.md': renderCv,
-  'llms.txt': renderLlmsTxt,
-  'llms-full.txt': renderLlmsFullTxt
-} as const
+const EXPECTED_FILES = ['index.md', 'about.md', 'cv.md', 'llms.txt', 'llms-full.txt']
+const CV_SECTIONS = ['## Work Experience', '## Education', '## Skills', '## Projects', '## Contact']
 
-const RENDERED = Object.entries(OUTPUTS).map(([file, render]) => ({ file, text: render() }))
+const RENDERED = Object.entries(MARKDOWN_OUTPUTS).map(([file, render]) => ({
+  file,
+  text: render()
+}))
 
 /**
  * Parse frontmatter out of a generated page the way a consumer would: the
@@ -34,8 +32,8 @@ function splitFrontmatter(text: string): { data: unknown; body: string } {
 }
 
 describe('generated Markdown artifacts', () => {
-  it('covers exactly the five published files', () => {
-    expect(Object.keys(MARKDOWN_OUTPUTS).sort()).toEqual(Object.keys(OUTPUTS).sort())
+  it('publishes exactly the five expected files', () => {
+    expect(Object.keys(MARKDOWN_OUTPUTS).sort()).toEqual([...EXPECTED_FILES].sort())
   })
 
   it.each(RENDERED)('$file renders cleanly', ({ text }) => {
@@ -51,20 +49,22 @@ describe('generated Markdown artifacts', () => {
     expect(text.split('\n').every((line) => line === line.trimEnd())).toBe(true)
     expect(text).not.toMatch(/\n{3,}/)
   })
+
+  it('gives every page frontmatter with a title naming Martin and a description', () => {
+    for (const render of [renderHome, renderAbout, renderCv]) {
+      const { data } = splitFrontmatter(render())
+      const { title, description } = data as { title: string; description: string }
+      expect(title).toContain(RESUME_DATA.name)
+      expect(description.trim().length).toBeGreaterThan(0)
+    }
+  })
 })
 
 describe('renderHome', () => {
-  const { data, body } = splitFrontmatter(renderHome())
-
-  it('has frontmatter with a title and description', () => {
-    expect(data).toMatchObject({ title: expect.stringContaining(RESUME_DATA.name) })
-    expect(data).toMatchObject({ description: expect.any(String) })
-    expect((data as { description: string }).description.length).toBeGreaterThan(0)
-  })
+  const { body } = splitFrontmatter(renderHome())
 
   it('introduces Martin and links the machine-readable copies', () => {
     expect(body).toContain(`# ${RESUME_DATA.name}`)
-    expect(body).toContain('Full-stack developer building intuitive web applications')
     for (const href of ['/about.md', '/cv.md', '/resume.pdf', '/llms.txt', '/llms-full.txt']) {
       expect(body).toContain(`(${href})`)
     }
@@ -78,11 +78,7 @@ describe('renderHome', () => {
 })
 
 describe('renderAbout', () => {
-  const { data, body } = splitFrontmatter(renderAbout())
-
-  it('has frontmatter with a title and description', () => {
-    expect(data).toMatchObject({ title: expect.any(String), description: expect.any(String) })
-  })
+  const { body } = splitFrontmatter(renderAbout())
 
   it('includes the bio, summary, and location', () => {
     expect(body).toContain(RESUME_DATA.about)
@@ -98,35 +94,27 @@ describe('renderAbout', () => {
 })
 
 describe('renderCv', () => {
-  const { data, body } = splitFrontmatter(renderCv())
-
-  it('has frontmatter with a title and description', () => {
-    expect(data).toMatchObject({ title: expect.any(String), description: expect.any(String) })
-  })
+  const { body } = splitFrontmatter(renderCv())
 
   it('renders every section', () => {
-    for (const section of [
-      '## Work Experience',
-      '## Education',
-      '## Skills',
-      '## Projects',
-      '## Contact'
-    ]) {
+    for (const section of CV_SECTIONS) {
       expect(body).toContain(section)
     }
   })
 
-  it('groups consecutive roles under a single company heading', () => {
+  it('renders one company heading per consecutive role group, in order', () => {
     const groups = groupConsecutiveRoles(RESUME_DATA.work)
+    const work = body.slice(body.indexOf('## Work Experience'), body.indexOf('## Education'))
+    const headings = [...work.matchAll(/^### \[([^\]]+)\]\(([^)]+)\)$/gm)].map(
+      ([, company, link]) => ({ company, link })
+    )
 
+    expect(headings).toEqual(groups.map(({ company, link }) => ({ company, link })))
     for (const group of groups) {
-      const headings = body.match(new RegExp(`^### \\[${group.company}\\]`, 'gm')) ?? []
-      expect(headings).toHaveLength(1)
+      for (const entry of group.roles) {
+        expect(work).toContain(entry.title)
+      }
     }
-
-    expect(body).toContain('### [Vitable Health](https://vitablehealth.com/)')
-    expect(body).toContain('Product Engineer II')
-    expect(body).toContain('Product Engineer I')
   })
 
   it('renders every highlight exactly once', () => {
@@ -161,13 +149,13 @@ describe('renderLlmsTxt', () => {
 
   it('follows the llms.txt shape: title, summary, then a link list', () => {
     expect(text.startsWith(`# ${RESUME_DATA.name}\n`)).toBe(true)
-    expect(text).toContain('> ')
+    expect(text).toMatch(/^> .+/m)
     expect(text).toContain('## Core')
   })
 
   it('points at every machine-readable artifact', () => {
     for (const path of ['/index.md', '/about.md', '/cv.md', '/llms-full.txt', '/resume.pdf']) {
-      expect(text).toContain(`https://martinmiglio.dev${path})`)
+      expect(text).toContain(`https://martinmiglio.dev${path}`)
     }
   })
 })
@@ -179,11 +167,9 @@ describe('renderLlmsFullTxt', () => {
     expect(text.startsWith(`# ${RESUME_DATA.name}`)).toBe(true)
     expect(text).toContain(RESUME_DATA.about)
     expect(text).toContain(RESUME_DATA.summary)
-    expect(text).toContain('## Work Experience')
-    expect(text).toContain('## Education')
-    expect(text).toContain('## Skills')
-    expect(text).toContain('## Projects')
-    expect(text).toContain('## Contact')
+    for (const section of CV_SECTIONS) {
+      expect(text).toContain(section)
+    }
   })
 
   it('stays plain Markdown without page frontmatter', () => {
