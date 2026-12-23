@@ -2,6 +2,8 @@ namespace blood_ui
 
 priv const SAMPLE_DATA: str = r#"{"name":"Martin Miglio","location":"Michigan, USA","location_link":"https://maps.example/mi","summary":"Builds & ships <web> apps.","education":[{"school":"Kettering University","degree":"Bachelor's Degree in Computer Science","start_label":"2018","end_label":"2023"}],"work_groups":[{"company":"Vitable Health","link":"https://vitable.example/","badges":["Full-time"],"roles":[{"title":"Product Engineer II","start_label":"October 2026","end_label":"Present","highlights":[]},{"title":"Product Engineer I","start_label":"April 2025","end_label":"September 2026","highlights":[]}]},{"company":"Revv","link":"https://revv.example/","badges":["Contract"],"roles":[{"title":"Web Developer","start_label":"October 2024","end_label":"July 2025","highlights":["Lifted conversion & shipped pages"]}]}],"skills":[{"label":"Languages","details":"TypeScript, Python"}],"projects":[{"title":"sample.fit","href":"https://sample.fit/","tech_stack":["Side Project","TypeScript"],"description":"Music sample library."}],"social":[{"name":"Email","link":"mailto:contact@example.test","icon":"mail"},{"name":"LinkedIn","link":"https://linkedin.example/in/x","icon":"linkedin"}]}"#
 
+priv const UNSAFE_DATA: str = r#"{"name":"Unsafe","location":"Nowhere","location_link":"javascript:alert(1)","summary":"Summary","education":[],"work_groups":[{"company":"Company","link":"javascript:alert(2)","badges":[],"roles":[{"title":"Role","start_label":"2020","end_label":"2021","highlights":[]}]}],"skills":[],"projects":[{"title":"Project","href":"javascript:alert(3)","tech_stack":[],"description":"Description"}],"social":[{"name":"Bad","link":"javascript:alert(4)","icon":"mail"},{"name":"Email","link":"mailto:contact@example.test","icon":"mail"},{"name":"LinkedIn","link":"https://linkedin.example/in/x","icon":"linkedin"}]}"#
+
 test "escaping helpers match the HTML and attribute rules" {
     let text: str = ""
     push_html_escaped(mut text, r#"a & b < c > d " q ' s"#)
@@ -29,8 +31,7 @@ test "normalize_site_url trims whitespace and trailing slashes" {
 }
 
 test "arrow icon matches the static SVG contract" {
-    let icon: str = ""
-    push_arrow_up_right_icon(mut icon, "h-6 w-6 shrink-0", "2.5")
+    let icon: str = arrow_up_right_icon("h-6 w-6 shrink-0", "2.5").into_str()
     assert icon == r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2.5" class="h-6 w-6 shrink-0"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>"#
 }
 
@@ -55,7 +56,32 @@ test "render_document renders the home shell and metadata" {
     assert std.text.contains(html, r#"<script type="module" src="/blood/host.js"></script>"#)
     assert std.text.contains(html, r#"<div id="route-content" data-route="/" class="route-content min-h-full"></div>"#)
     assert std.text.contains(html, r#"<span>Email</span>"#)
+    assert std.text.contains(html, r#"href="mailto:contact@example.test""#)
+    assert std.text.contains(html, r#"href="https://linkedin.example/in/x""#)
     assert std.text.contains(html, "data-umami-event=\"Contact Menu Social Link Clicked: Email\"")
+}
+
+test "render_document blocks unsafe URL schemes in site data" {
+    let out: [u8; 32768] = [0u8; 32768]
+    let home_n: u32 = render_document("/", "", "", "https://example.test", UNSAFE_DATA, mut out)
+    assert home_n > 0u32
+    let home: str = std.text.from_utf8_slice(out[0..home_n.to_u64()]) ?? ""
+    assert std.text.contains(home, r#"href="about:invalid#blocked""#)
+    assert !std.text.contains(home, r#"href="javascript:"#)
+    assert std.text.contains(home, r#"href="mailto:contact@example.test""#)
+    assert std.text.contains(home, r#"href="https://linkedin.example/in/x""#)
+
+    let about_n: u32 = render_document("/about", "", "", "https://example.test", UNSAFE_DATA, mut out)
+    assert about_n > 0u32
+    let about: str = std.text.from_utf8_slice(out[0..about_n.to_u64()]) ?? ""
+    assert std.text.contains(about, r#"href="about:invalid#blocked""#)
+    assert !std.text.contains(about, r#"href="javascript:"#)
+
+    let cv_n: u32 = render_document("/cv", "", "", "https://example.test", UNSAFE_DATA, mut out)
+    assert cv_n > 0u32
+    let cv: str = std.text.from_utf8_slice(out[0..cv_n.to_u64()]) ?? ""
+    assert std.text.contains(cv, r#"href="about:invalid#blocked""#)
+    assert !std.text.contains(cv, r#"href="javascript:"#)
 }
 
 test "render_document renders about and grouped CV content with escaped text" {

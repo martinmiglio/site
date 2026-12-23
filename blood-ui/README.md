@@ -15,13 +15,25 @@ TanStack runtime.
 - `blood-ui/package.blood` — Blood package `blood_ui` (`caps: []`, std only).
 - `blood-ui/src/html.blood` — HTML/attribute escaping, site URL normalization,
   exact page-path parsing and output-slice writing.
+- `blood-ui/src/template.blood` — compile-time HTML template engine:
+  `blood_ui.Template`/`blood_ui.html` traits, `Html`/`SafeHtml` writer,
+  escaping/URL helpers and the `derive_template` deriver.
+- `blood-ui/src/template_scan.blood` — pure template tokenizer/scanner and HTML
+  context annotator used at compile time and by native tests.
+- `blood-ui/src/template_tests.blood` — scanner and template render tests.
 - `blood-ui/src/markup_data.blood` — `@derive(std.Json)` view-model structs for
   the site-data JSON.
-- `blood-ui/src/markup_icons.blood` — inline Lucide and brand SVG icon markup.
-- `blood-ui/src/markup.blood` — head/SEO, home/about/CV/404 document markup,
-  sitemap XML and the `render_document`/`render_sitemap` exports.
-- `blood-ui/src/markup_tests.blood` — escaping, route, normalization and icon
-  tests plus full document and sitemap render tests.
+- `blood-ui/src/markup_icons.blood` — `@derive(blood_ui.Template)` Lucide and
+  brand SVG icon templates plus helpers returning `SafeHtml`.
+- `blood-ui/src/markup_templates.blood` — declarative `@derive(blood_ui.Template)`
+  markup structs for the document shell, head/SEO tags, background, shared
+  partials (social links, contact menu, nav links, sticky buttons, date ranges,
+  badges, highlights), CV cards, home/about/CV/404 pages and sitemap XML.
+- `blood-ui/src/markup.blood` — site-data view preparation (bools, `SafeHtml`
+  fragments and nested template structs), sitemap XML location escaping and the
+  `render_document`/`render_sitemap` exports.
+- `blood-ui/src/markup_tests.blood` — escaping, route, normalization, icon and
+  unsafe-URL tests plus full document and sitemap render tests.
 - `blood-ui/src/ui.blood` — state machine, exports and `env.dom_*` imports.
 - `blood-ui/src/ui_tests.blood` — pure `route_of` tests.
 - `blood-ui/build.sh` — loads the package into a temp store and builds
@@ -33,6 +45,93 @@ TanStack runtime.
   unresolved `env.dom_*` symbols become WebAssembly imports. Override with
   `WASM_LD` if LLVM 23 is installed elsewhere.
 - `public/blood-ui/ui.wasm` — committed build artifact.
+
+## Compile-time HTML templates
+
+`blood_ui.Template` is our minimal compile-time template system: a struct's
+`@blood_ui.html(...)` attribute holds template text, `derive_template` scans it
+at compile time, validates every hole against the struct's fields and emits
+`impl blood_ui.Template for Struct { fn render(v, mut out) { ... } }`.
+
+```blood
+@derive(blood_ui.Template)
+@blood_ui.html("""
+<ul>{#each items as item}<li title="{item.name}">{item.name}</li>{/each}</ul>
+""")
+priv struct ItemList {
+    items: Vec<Item>
+}
+
+let html: blood_ui.SafeHtml = blood_ui.render(ItemList { items })
+```
+
+Template syntax:
+
+- `{path}` — a root field, `#each` binder, or dotted field chain (`a.b.c`).
+- `{#each path as name}...{/each}` — loops over `Vec<T>`, arrays and slices
+  (`View` is unwrapped); loops nest.
+- `{#if path}...{:else}...{/if}` and `{#if !path}` — `path` must be `bool`;
+  blocks are allowed in element text, inside quoted attribute values and in a
+  tag's attribute area (e.g. `class="x {#if active}a{:else}b{/if}"`).
+- `{{` and `}}` — literal braces. Any other unmatched `{`/`}` is refused.
+- Multi-line `"""..."""` (newlines/indentation preserved) and raw `r#"..."#`
+  strings both work. Block strings still interpolate `$`, so use raw strings
+  when template text contains `$`.
+
+Allowed hole types: `str` (HTML-escaped in text, attribute-escaped in quoted
+attributes), `u64`/`i64` (decimal), `SafeHtml` (element text only, written
+raw), and nested structs deriving `blood_ui.Template` (element text only,
+rendered through their `Template` impl). `bool` holes are refused (use
+`{#if}`), collections are refused (use `{#each}`), and `Option`, floats, `u32`
+and non-template structs are refused at compile time.
+
+Context rules:
+
+- Holes in element text use `text` (`& < >` escaped).
+- Holes in quoted attribute values use `attr_text` (`& < > " '` escaped).
+- Whole-value URL attributes (`href`, `xlink:href`, `src`, `action`,
+  `formaction`, `poster`, `cite`, `data`) use `attr_url`: `http`, `https`,
+  `mailto` and relative/hash/query URLs are allowed; any other scheme is
+  replaced with `about:invalid#blocked`, then attribute-escaped.
+- A URL attribute mixing static text and holes (`href="/u/{slug}"`) uses
+  `attr_url_part`: the hole is RFC 3986 unreserved-percent-encoded, then
+  attribute-escaped.
+- Holes are refused in tag/attribute names, unquoted attribute values, `on*`
+  attributes, `style`, `srcdoc`, `srcset`/`imagesrcset`, HTML comments, and
+  inside `<script>`/`<style>`. Blocks must start and end in the same HTML
+  context; a block or branch that changes context is refused.
+- `<!--` inside `<script>` is refused (inline script-data escaped states are not
+  modeled; use external `src` scripts).
+- Static markup is trusted (no full tag-balance validation). Literal braces in
+  static text or inside `<script>`/`<style>`/comments must be written `{{`/`}}`.
+
+Runtime API (namespace `blood_ui`):
+
+- `render<T: blood_ui.Template>(v: T) -> blood_ui.SafeHtml`
+- `SafeHtml.as_str(v) -> view str`, `SafeHtml.into_str(move v) -> str`,
+  `SafeHtml.raw_trusted(move s: str) -> SafeHtml`
+- Writer functions taking `mut out: Html`: `raw_markup`, `text`, `attr_text`,
+  `attr_url`, `attr_url_part`, `u64`, `i64`, `safe` (used by derived code;
+  `Html.new()` is available for manual writers).
+- `@derive(blood_ui.html)` is refused directly: `blood_ui.html` is only the
+  attribute marker for `@blood_ui.html(...)` on `@derive(blood_ui.Template)`.
+
+Limits: no generics in template structs, no `{#with}`, no `Option`/float holes,
+no dynamic attribute names/values beyond holes and blocks, and no partials
+beyond nested `Template` fields. The URL scheme check applies when a URL
+attribute's value is exactly one hole; mixed URL values are treated as encoded
+URL parts. Missing/malformed `@blood_ui.html` text and every bad hole/block
+refuse at compile time with a `derive_attr` diagnostic.
+
+Site markup uses this engine for every document, page, partial and sitemap
+(`markup_templates.blood`, `markup_icons.blood`). `markup.blood` only prepares
+view fields — precomputed bool flags (`is_home`, `is_detail`, `is_not_found`,
+`show_canonical`, `has_css`, `has_script`, `has_highlights`), pre-rendered
+`SafeHtml` fragments and nested template structs — so the rendered HTML remains
+byte-identical to the hand-built markup. Dynamic `href`/`src` values pass
+through `attr_url`: `http`, `https`, `mailto` and relative URLs render
+unchanged, while other schemes in site data become `about:invalid#blocked`.
+Sitemap `<loc>` text is XML-escaped before being passed as `SafeHtml`.
 
 ## Toolchain
 
@@ -97,11 +196,11 @@ compilation so the test binary runs on the host CPU.
 
 | Artifact                                                         |                    Raw |              Gzip -9 |
 | ---------------------------------------------------------------- | ---------------------: | -------------------: |
-| `public/blood-ui/ui.wasm`                                        | 230,137 B (~224.7 KiB) | 68,696 B (~67.1 KiB) |
+| `public/blood-ui/ui.wasm`                                        | 232,233 B (~226.8 KiB) | 69,729 B (~68.1 KiB) |
 | Built JS entry (`dist/client/assets/client-*.js`, not committed) |                ~7.5 KB |              ~2.9 KB |
 
 SHA-256 of the committed `public/blood-ui/ui.wasm`:
-`0d7b109c6c4d634ae0e027fabd02e01db74fbff124fd04cdb0827c236aa4f81a`.
+`62d7fc29042ac4fbb7015cc62ef0109b8d4f8197fdae987c92760abe39622af5`.
 
 Rebuilds are not guaranteed byte-for-byte reproducible; commit the regenerated
 `ui.wasm` with any source change.
