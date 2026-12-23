@@ -102,7 +102,7 @@ describe('renderPage', () => {
       '@type': 'VideoObject',
       name: 'Martin Miglio — Product Engineer',
       description:
-        'Animated introduction card: Martin Miglio, Product Engineer, beside seven green capsule columns.',
+        'Animated introduction card: Martin Miglio, Product Engineer, beside seven red capsule columns.',
       thumbnailUrl: [`${SITE_URL}/opengraph.png?v2`],
       uploadDate: '2026-12-08T00:00:00Z',
       duration: 'PT3S',
