@@ -61,6 +61,8 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          # Show the Blood background by default on the spike branch's previews.
+          VITE_BLOOD_BG: ${{ github.event.pull_request.head.ref == 'exploration/blood-wasm-ui' && '1' || '' }}
         run: bunx alchemy deploy --stage "$STAGE_NAME" --yes
 
       - name: Read preview URL

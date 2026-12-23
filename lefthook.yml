@@ -3,10 +3,14 @@ pre-commit:
   jobs:
     - name: oxfmt
       glob: '*.{js,jsx,ts,tsx,cjs,mjs,json,jsonc,md,mdx,yml,yaml,css,html}'
+      exclude:
+        - 'public/blood/**'
       run: bunx oxfmt {staged_files}
       stage_fixed: true
     - name: oxlint
       glob: '*.{js,jsx,ts,tsx,cjs,mjs}'
+      exclude:
+        - 'public/blood/**'
       run: bunx oxlint --fix {staged_files}
       stage_fixed: true
     - name: typecheck
@@ -16,8 +20,8 @@ pre-commit:
 pre-push:
   jobs:
     - name: oxfmt
-      run: bunx oxfmt --check .
+      run: bun run format:check
     - name: oxlint
-      run: bunx oxlint
+      run: bun run lint
     - name: typecheck
       run: bun run typecheck

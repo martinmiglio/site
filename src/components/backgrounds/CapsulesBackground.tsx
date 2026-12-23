@@ -1,3 +1,5 @@
+import { useRouterState } from '@tanstack/react-router'
+import { useEffect, useRef, useState } from 'react'
 import type React from 'react'
 
 type Tone = 'light' | 'mid' | 'deep' | 'accent'
@@ -123,7 +125,90 @@ const attachStage = (stage: HTMLDivElement | null) => {
   }
 }
 
+type BloodHandle = {
+  stop: () => void
+}
+
+type BloodHostModule = {
+  start: (root: HTMLElement) => Promise<BloodHandle | null>
+}
+
+// Build the URL at runtime so Vite dev does not resolve `/blood/host.js` to the
+// source file in blood/ instead of the static asset in public/blood/.
+const bloodHostUrl = () => new URL('/blood/host.js', window.location.origin).href
+
+// The host is a static ES module that only evaluates once per URL. Importing it
+// here (instead of appending a script tag) lets remounts call its exported
+// start() again, and serialising teardown prevents a remount from starting a
+// second surface while the previous one is still stopping.
+let pendingTeardown: Promise<void> = Promise.resolve()
+
 export default function CapsulesBackground({ open = false }: { open?: boolean }) {
+  const [useBlood, setUseBlood] = useState(import.meta.env.VITE_BLOOD_BG === '1')
+  const [hostReady, setHostReady] = useState(false)
+  const surfaceRef = useRef<HTMLDivElement>(null)
+  const searchStr = useRouterState({ select: (state) => state.location.searchStr })
+
+  useEffect(() => {
+    if (new URLSearchParams(searchStr).get('blood') === '1') setUseBlood(true)
+  }, [searchStr])
+
+  useEffect(() => {
+    if (!useBlood) return
+    setHostReady(false)
+    let cancelled = false
+    let pending: Promise<BloodHandle | null> | null = null
+    let handle: BloodHandle | null = null
+
+    const run = async () => {
+      // Import while the surface has no #blood-surface id so the host's own
+      // boot() is a no-op; we start it explicitly against our ref below.
+      if (document.readyState === 'loading') {
+        await new Promise<void>((resolve) => {
+          document.addEventListener('DOMContentLoaded', () => resolve(), { once: true })
+        })
+      }
+      if (cancelled) return
+      const mod = (await import(/* @vite-ignore */ bloodHostUrl())) as BloodHostModule
+      if (cancelled) return
+      await pendingTeardown
+      if (cancelled) return
+      const root = surfaceRef.current
+      if (!root) return
+      setHostReady(true)
+      pending = mod.start(root)
+      const started = await pending
+      if (!started) {
+        if (!cancelled) setHostReady(false)
+        return
+      }
+      if (cancelled) {
+        started.stop()
+        return
+      }
+      handle = started
+    }
+
+    run().catch((err) => {
+      console.error('[blood]', err)
+      if (!cancelled) {
+        setHostReady(false)
+        setUseBlood(false)
+      }
+    })
+
+    return () => {
+      cancelled = true
+      window.dispatchEvent(new Event('blood:stop'))
+      const stop = async () => {
+        const started = pending ? await pending.catch(() => null) : handle
+        started?.stop()
+        handle = null
+      }
+      pendingTeardown = stop()
+    }
+  }, [useBlood])
+
   return (
     <div
       className={`pointer-events-none fixed inset-0 overflow-hidden ${
@@ -132,32 +217,42 @@ export default function CapsulesBackground({ open = false }: { open?: boolean })
       aria-hidden="true"
       data-nav-state={open ? 'detail' : 'home'}
     >
-      <div
-        ref={attachStage}
-        className="capsules-stage absolute top-[-8%] right-[-8%] bottom-[-8%] left-[45%] flex gap-[1.5%] md:right-auto md:bottom-auto md:left-[40%] md:h-[116%] md:w-[76%]"
-      >
-        {COLUMNS.map((c, i) => {
-          const { desktopIndex, mobileIndex } = COLUMN_INDICES[i]
-          return (
-            <div
-              key={c.id}
-              data-tone={c.tone}
-              className={`capsules-col ${c.desktopOnly ? 'hidden md:block' : ''}`}
-              style={
-                {
-                  '--column-index-desktop': desktopIndex,
-                  '--column-index-mobile': mobileIndex,
-                  '--setpoint': c.setpointY,
-                  '--gap-size': c.gapSize
-                } as React.CSSProperties
-              }
-            >
-              <div className="capsules-pill capsules-pill--top" />
-              <div className="capsules-pill capsules-pill--bottom" />
-            </div>
-          )
-        })}
-      </div>
+      {useBlood ? (
+        <div
+          ref={surfaceRef}
+          id={hostReady ? 'blood-surface' : undefined}
+          className="blood-capsules absolute inset-0"
+        >
+          <canvas id="blood-back" />
+        </div>
+      ) : (
+        <div
+          ref={attachStage}
+          className="capsules-stage absolute top-[-8%] right-[-8%] bottom-[-8%] left-[45%] flex gap-[1.5%] md:right-auto md:bottom-auto md:left-[40%] md:h-[116%] md:w-[76%]"
+        >
+          {COLUMNS.map((c, i) => {
+            const { desktopIndex, mobileIndex } = COLUMN_INDICES[i]
+            return (
+              <div
+                key={c.id}
+                data-tone={c.tone}
+                className={`capsules-col ${c.desktopOnly ? 'hidden md:block' : ''}`}
+                style={
+                  {
+                    '--column-index-desktop': desktopIndex,
+                    '--column-index-mobile': mobileIndex,
+                    '--setpoint': c.setpointY,
+                    '--gap-size': c.gapSize
+                  } as React.CSSProperties
+                }
+              >
+                <div className="capsules-pill capsules-pill--top" />
+                <div className="capsules-pill capsules-pill--bottom" />
+              </div>
+            )
+          })}
+        </div>
+      )}
 
       <div className="capsules-wash capsules-wash--desktop" />
       <div className="capsules-wash capsules-wash--mobile md:hidden" />

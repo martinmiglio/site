@@ -125,14 +125,17 @@ describe('og video worker', () => {
     expect(response.headers.get('etag')).toBe('"abc"')
   })
 
-  it('answers an out-of-bounds range with 416', async () => {
-    const response = await worker.fetch(
-      request('/og-video.mp4', { headers: { range: 'bytes=50-' } }),
-      fakeEnv()
-    )
+  it('answers an out-of-bounds range with 416 for GET and HEAD', async () => {
+    for (const method of ['GET', 'HEAD']) {
+      const response = await worker.fetch(
+        request('/og-video.mp4', { method, headers: { range: 'bytes=50-' } }),
+        fakeEnv()
+      )
 
-    expect(response.status).toBe(416)
-    expect(response.headers.get('content-range')).toBe('bytes */10')
+      expect(response.status).toBe(416)
+      expect(response.headers.get('content-range')).toBe('bytes */10')
+      expect(await response.text()).toBe('')
+    }
   })
 
   it('rejects methods other than GET and HEAD', async () => {
@@ -150,16 +153,5 @@ describe('og video worker', () => {
     expect(response.headers.get('accept-ranges')).toBeNull()
     expect(seen).toHaveLength(1)
     expect(seen[0].url).toBe('https://example.test/about')
-  })
-
-  it('serves an out-of-bounds range on HEAD as 416', async () => {
-    const response = await worker.fetch(
-      request('/og-video.mp4', { method: 'HEAD', headers: { range: 'bytes=50-' } }),
-      fakeEnv()
-    )
-
-    expect(response.status).toBe(416)
-    expect(response.headers.get('content-range')).toBe('bytes */10')
-    expect(await response.text()).toBe('')
   })
 })

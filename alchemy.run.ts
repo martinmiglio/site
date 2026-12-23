@@ -99,6 +99,13 @@ export default Alchemy.Stack(
       '  Content-Type: text/plain; charset=utf-8',
       '/og-video.mp4',
       '  Cache-Control: public, max-age=86400',
+      // Blood background spike assets are unhashed and ABI-coupled (host.js,
+      // runtime modules, surface.wasm), so always revalidate via ETag instead
+      // of caching versions independently across deploys. Cloudflare infers
+      // application/wasm for .wasm; no CSP is set today, so no
+      // 'wasm-unsafe-eval' directive is needed (add it if a CSP is introduced).
+      '/blood/*',
+      '  Cache-Control: public, max-age=0, must-revalidate',
       '/',
       '  Link: </index.md>; rel="alternate"; type="text/markdown"',
       '/about',
