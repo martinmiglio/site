@@ -52,7 +52,7 @@ blood --db "$TMP_DB" test .
 BLOOD=/path/to/blood bash blood-ui/check-compile-fail.sh
 ```
 
-The markup suite has 37 tests. On a host without x86-64-v3, set
+The markup suite has 33 tests. On a host without x86-64-v3, set
 `BLOOD_CPU=generic` for native test compilation.
 
 ## Artifact and ABI

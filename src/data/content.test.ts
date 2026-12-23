@@ -8,7 +8,7 @@ describe('content/site.json', () => {
   it('is the single source for resume, contact and social data', () => {
     expect(RESUME_DATA).toBe(site.resume)
     expect(CONTACT).toBe(site.contact)
-    expect(socialBarData).toHaveLength(site.social.length)
+    expect(socialBarData).toEqual(site.social)
   })
 
   it('keeps social links aligned with contact handles', () => {

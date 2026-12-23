@@ -39,14 +39,6 @@ priv fn push_escaped(mut out: str, value: str, attr: bool) {
     }
 }
 
-priv fn push_html_escaped(mut out: str, value: str) {
-    push_escaped(mut out, value, false)
-}
-
-priv fn push_attr_escaped(mut out: str, value: str) {
-    push_escaped(mut out, value, true)
-}
-
 /// XML 1.0 forbids C0 controls other than tab, LF and CR.
 priv fn is_invalid_xml_control(c: u8) -> bool {
     c < 32 && c != '\t' && c != '\n' && c != '\r'

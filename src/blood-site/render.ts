@@ -10,8 +10,6 @@ import { getSiteUrl, normalizeSiteUrl } from '../lib/site'
  * only marshals UTF-8 slices and the raw content/site.json across the wasm ABI.
  */
 
-export const ROUTES = ['/', '/about', '/cv'] as const
-
 const PAGE_PATHS = new Set(['/', '/about', '/cv', '/404'])
 
 export interface RenderPageOptions {

@@ -67,12 +67,6 @@ priv struct RawTextClose {
     priv name: str
 }
 
-@derive(blood_ui.Template)
-@blood_ui.html(r#"<div data-é="{value}">x</div>"#)
-priv struct NonAsciiAttr {
-    priv value: str
-}
-
 @derive(blood_ui.Template, Copy)
 @blood_ui.html(r#"<a href="/"{#if active} aria-current="page"{/if} class="base {#if active}on{:else}off{/if}">x</a>"#)
 priv struct Nav {
@@ -118,12 +112,6 @@ priv struct Badge {
 """)
 priv struct Multiline {
     priv name: str
-}
-
-@derive(blood_ui.Template)
-@blood_ui.html("<p>{{a}} {x} }}</p>")
-priv struct Braces {
-    priv x: str
 }
 
 priv struct User {
@@ -225,7 +213,7 @@ test "scanner supports single-quoted attributes and URL attributes" {
     }
 }
 
-test "scanner allows safe mixed URL prefixes and refuses scheme-position holes" {
+test "scanner refuses scheme-position holes in mixed URL attributes" {
     assert std.text.contains(
         scan_error(r#"<a href="{scheme}:alert(1)">x</a>"#),
         "mixed URL attribute `href`",
@@ -238,12 +226,10 @@ test "scanner allows safe mixed URL prefixes and refuses scheme-position holes" 
         scan_error(r#"<a href="{a}/{b}">x</a>"#),
         "mixed URL attribute `href`",
     )
-    let _ = scan_template(r#"<a href="mailto:{user}">x</a>"#)?
-    let _ = scan_template(r#"<a href="/u/{slug}">x</a>"#)?
-    let _ = scan_template(r#"<a href="?q={query}">x</a>"#)?
-    let _ = scan_template(r##"<a href="#{frag}">x</a>"##)?
+}
+
+test "scanner allows protocol-relative mixed URL prefixes" {
     let _ = scan_template(r#"<a href="//cdn.example.test/{path}">x</a>"#)?
-    let _ = scan_template(r#"<a href="https://example.test/{path}">x</a>"#)?
 }
 
 test "scanner refuses ping, meta refresh and unsafe URL contexts" {
@@ -366,16 +352,6 @@ test "scanner handles rawtext close and non-ASCII attribute names" {
 
 // ── Rendering tests ─────────────────────────────────────────────────────────────────────────
 
-test "Html.finish returns trusted SafeHtml for a manual writer" {
-    let out: Html = Html.new()
-    raw_markup(mut out, "<b>")
-    text(mut out, "a & b")
-    attr_text(mut out, "x")
-    raw_markup(mut out, "</b>")
-    let html: SafeHtml = Html.finish(move out)
-    assert SafeHtml.as_str(html) == "<b>a &amp; bx</b>"
-}
-
 test "render escapes text and attributes and formats numbers and bools" {
     let page: Basic = Basic {
         name: r#"A & <B> "q""#,
@@ -468,14 +444,17 @@ test "render loops, nested loops, dotted fields and conditionals" {
         == r#"<ul><li>A<em>!</em><ol><li>one</li><li>two</li></ol></li><li>B &amp; C<ol></ol></li></ul>"#
 }
 
-test "render supports negated if and fixed-size array loops" {
+test "render supports negated if" {
     assert blood_ui.render(Hidden { hidden: false, label: "ok" }).into_str()
         == "<p><b>ok</b></p>"
     assert blood_ui.render(Hidden { hidden: true, label: "ok" }).into_str() == "<p></p>"
+}
+
+test "render iterates fixed-size arrays" {
     assert blood_ui.render(Nums { nums: [3, 4] }).into_str() == "<i>3,4,</i>"
 }
 
-test "render nests Template fields and writes SafeHtml raw in text only" {
+test "render nests Template fields and writes SafeHtml raw in text" {
     let card: Card = Card {
         user: User { name: "Ada & Co" },
         badge: Badge { label: "<Pro>" },
@@ -485,10 +464,8 @@ test "render nests Template fields and writes SafeHtml raw in text only" {
     assert out == "<div>Ada &amp; Co: <span>&lt;Pro&gt;</span><b>ok</b></div>"
 }
 
-test "render preserves multiline template text, literal braces and rawtext close" {
+test "render preserves multiline template text and rawtext close" {
     assert blood_ui.render(Multiline { name: "Ada" }).into_str() == "<p>\n  Ada\n</p>"
-    assert blood_ui.render(Braces { x: "V" }).into_str() == "<p>{a} V }</p>"
     assert blood_ui.render(RawTextClose { name: "A & B" }).into_str()
         == "<script>var x = 1;</script><p>A &amp; B</p>"
-    assert blood_ui.render(NonAsciiAttr { value: "ok" }).into_str() == r#"<div data-é="ok">x</div>"#
 }

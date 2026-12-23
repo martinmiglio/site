@@ -20,6 +20,21 @@ jobs:
         with:
           build: markup
 
+      - name: Test Blood markup package
+        run: |
+          set -euo pipefail
+          blood="$HOME/.blood/bin/blood"
+          db="$RUNNER_TEMP/blood-markup-test-db"
+          rm -rf "$db"
+          (
+            cd blood-ui/markup
+            "$blood" --db "$db" load .
+            "$blood" --db "$db" check .
+            "$blood" --db "$db" lint .
+            "$blood" --db "$db" test .
+          )
+          BLOOD="$blood" bash blood-ui/check-compile-fail.sh
+
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
