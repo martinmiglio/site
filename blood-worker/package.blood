@@ -1,0 +1,9 @@
+/// Blood worker module for the static site: owns `/og-video.mp4` routing, method
+/// checks, Range parsing and the response plan, while the Cloudflare Worker shim
+/// (`src/blood-worker/shim.ts`) performs platform I/O.
+Package {
+    name: "blood_worker"
+    src: "src"
+    caps: []
+    ffi: Ffi { symbols: ["worker_plan"] }
+}

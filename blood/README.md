@@ -12,6 +12,9 @@ minimal static site is Blood-driven:
   On mobile detail routes the Blood surface is hidden by CSS like the fallback.
 - The Blood UI wasm lives at `public/blood-ui/ui.wasm`; see
   [`blood-ui/README.md`](../blood-ui/README.md).
+- The Cloudflare Worker's `/og-video.mp4` routing and Range planner live in the
+  Blood worker wasm at `src/blood-worker/worker.wasm`; see
+  [`blood-worker/README.md`](../blood-worker/README.md).
 
 ## Committed artifacts
 
@@ -150,9 +153,10 @@ there if that happens.
 ## Build/CI integration
 
 - `bun run build` runs `bun run blood:check` first. It always verifies
-  `public/blood/*` and `public/blood-ui/ui.wasm` exist, are non-empty, start
-  with a valid wasm header, and that `public/blood/host.js` matches
-  `blood/host.js`, failing with a pointer to the READMEs if not.
+  `public/blood/*`, `public/blood-ui/ui.wasm` and
+  `src/blood-worker/worker.wasm` exist, are non-empty, start with a valid wasm
+  header, and that `public/blood/host.js` matches `blood/host.js`, failing with
+  a pointer to the READMEs if not.
 - `vite.config.ts` runs `resumePdfPlugin()`, `staticMarkdownPlugin()`,
   `bloodSitePlugin()`, and `tailwindcss()`. `bloodSitePlugin()` renders `/`,
   `/about`, `/cv`, `/404.html`, and `sitemap.xml` into `dist/client` using the
@@ -160,17 +164,21 @@ there if that happens.
   dev.
 - `.github/workflows/check.yml`:
   - `check` (ARM): site checks plus `blood:check` to make sure the committed
-    Blood background and Blood UI artifacts exist and are in sync.
+    Blood background, Blood UI and Blood worker artifacts exist and are in
+    sync.
   - `changes` (ARM): computes changed paths; the Blood job runs only when
-    `blood/**`, `blood-ui/**`, `public/blood/**`, `public/blood-ui/**`,
-    `.github/workflows/check.yml`, or `package.json` changed (or all files on a
-    push without a prior commit).
+    `blood/**`, `blood-ui/**`, `blood-worker/**`, `src/blood-worker/**`,
+    `src/worker.ts`, `src/worker.test.ts`, `public/blood/**`,
+    `public/blood-ui/**`, `.github/workflows/check.yml`, or `package.json`
+    changed (or all files on a push without a prior commit).
   - `blood` (x86-64, `ubuntu-24.04`, `timeout-minutes: 30`): gated on
     `changes`, installs LLVM 23, caches/installs Blood v0.0.19, clones the
-    v0.0.19 source, runs `blood/build-ci.sh` and `blood-ui/build-ci.sh`
-    natively, and validates `public/blood/surface.wasm` and
-    `public/blood-ui/ui.wasm` with `WebAssembly.validate`. Unrelated PRs skip
-    it, while Blood changes still get a blocking build check.
+    v0.0.19 source, runs `blood/build-ci.sh`, `blood-ui/build-ci.sh` and
+    `blood-worker/build-ci.sh` natively, runs Blood `load`/`check`/`lint`/`test`
+    for `blood-ui` and `blood-worker`, and validates
+    `public/blood/surface.wasm`, `public/blood-ui/ui.wasm` and
+    `src/blood-worker/worker.wasm` with `WebAssembly.validate`. Unrelated PRs
+    skip it, while Blood changes still get a blocking build/test check.
 - No secrets are needed for the Blood job.
 
 ## Known gaps

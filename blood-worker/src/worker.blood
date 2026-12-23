@@ -1,0 +1,304 @@
+/// Blood-owned routing, Range parsing and response plan for `/og-video.mp4`.
+///
+/// The Cloudflare Worker shim (`src/blood-worker/shim.ts`) only performs platform
+/// I/O: it marshals the request method/path/Range header across the wasm ABI,
+/// fetches the asset, slices the body and builds the `Response`. All routing,
+/// method checks, Range parsing, status and header decisions live here.
+namespace blood_worker
+
+const OG_VIDEO_PATH: str = "/og-video.mp4"
+
+const KIND_DELEGATE: u8 = 0u8
+const KIND_NEED_ASSET: u8 = 1u8
+const KIND_FULL: u8 = 2u8
+const KIND_PARTIAL: u8 = 3u8
+const KIND_UNSATISFIABLE: u8 = 4u8
+const KIND_METHOD_NOT_ALLOWED: u8 = 5u8
+
+const STATUS_OK: u16 = 200u16
+const STATUS_PARTIAL: u16 = 206u16
+const STATUS_UNSATISFIABLE: u16 = 416u16
+const STATUS_METHOD_NOT_ALLOWED: u16 = 405u16
+
+const RANGE_IGNORE: u8 = 0u8
+const RANGE_PARTIAL: u8 = 1u8
+const RANGE_UNSATISFIABLE: u8 = 2u8
+
+const PLAN_HEADER_BYTES: u64 = 32u64
+
+@derive(Copy)
+priv struct ParsedRange {
+    kind: u8
+    start: u64
+    end: u64
+}
+
+priv fn ignore_range() -> ParsedRange {
+    ParsedRange { kind: RANGE_IGNORE, start: 0u64, end: 0u64 }
+}
+
+priv fn unsatisfiable_range() -> ParsedRange {
+    ParsedRange { kind: RANGE_UNSATISFIABLE, start: 0u64, end: 0u64 }
+}
+
+priv fn is_digit(c: u8) -> bool {
+    c >= 48u8 && c <= 57u8
+}
+
+priv fn lower_ascii(c: u8) -> u8 {
+    if c >= 65u8 && c <= 90u8 { c + 32u8 } else { c }
+}
+
+/// Parses decimal digits in `s[from..to]`, saturating at `u64.MAX` on overflow
+/// instead of trapping. Callers only pass validated digit runs.
+priv fn parse_decimal_saturating(s: str, from: u64, to: u64) -> u64 {
+    let value: u64 = 0u64
+    let max: u64 = std.u64.MAX
+    let i: u64 = from
+    while i < to {
+        let d: u64 = s.byte(i).to_u64() - 48u64
+        if value > (max - d) / 10u64 {
+            return max
+        }
+        value = value * 10u64 + d
+        i += 1u64
+    }
+    value
+}
+
+/// Parses a single `Range` header against the asset size, matching the
+/// previous JS behavior:
+/// - malformed, multi-range or `bytes=-` → ignore (serve 200 full body)
+/// - valid but outside the file / zero-length suffix / zero-size file → 416
+/// - closed, open-ended and suffix ranges → partial 206 slice
+priv fn parse_range(header: str, size: u64) -> ParsedRange {
+    let trimmed: str = std.text.trim(header)
+    let n: u64 = trimmed.len()
+    if n < 6u64 {
+        return ignore_range()
+    }
+    if lower_ascii(trimmed.byte(0u64)) != 98u8
+        || lower_ascii(trimmed.byte(1u64)) != 121u8
+        || lower_ascii(trimmed.byte(2u64)) != 116u8
+        || lower_ascii(trimmed.byte(3u64)) != 101u8
+        || lower_ascii(trimmed.byte(4u64)) != 115u8
+        || trimmed.byte(5u64) != 61u8
+    {
+        return ignore_range()
+    }
+
+    let rest: str = trimmed[6u64..n]
+    let rest_len: u64 = rest.len()
+    let dash: u64 = rest_len
+    let i: u64 = 0u64
+    while i < rest_len {
+        let c: u8 = rest.byte(i)
+        if c == 45u8 {
+            if dash != rest_len {
+                return ignore_range()
+            }
+            dash = i
+        } else if !is_digit(c) {
+            return ignore_range()
+        }
+        i += 1u64
+    }
+    if dash == rest_len {
+        return ignore_range()
+    }
+
+    let raw_start_empty: bool = dash == 0u64
+    let raw_end_empty: bool = dash + 1u64 == rest_len
+    if raw_start_empty && raw_end_empty {
+        return ignore_range()
+    }
+    if size == 0u64 {
+        return unsatisfiable_range()
+    }
+
+    if raw_start_empty {
+        let suffix: u64 = parse_decimal_saturating(rest, dash + 1u64, rest_len)
+        if suffix == 0u64 {
+            return unsatisfiable_range()
+        }
+        let start: u64 = if suffix >= size { 0u64 } else { size - suffix }
+        return ParsedRange { kind: RANGE_PARTIAL, start, end: size - 1u64 }
+    }
+
+    let start: u64 = parse_decimal_saturating(rest, 0u64, dash)
+    let end: u64 = if raw_end_empty {
+        size - 1u64
+    } else {
+        let raw_end: u64 = parse_decimal_saturating(rest, dash + 1u64, rest_len)
+        if raw_end < size - 1u64 { raw_end } else { size - 1u64 }
+    }
+    if start >= size || start > end {
+        return unsatisfiable_range()
+    }
+    ParsedRange { kind: RANGE_PARTIAL, start, end }
+}
+
+priv fn partial_content_range(start: u64, end: u64, size: u64) -> str {
+    let s: str = std.text.with_capacity(64u64)
+    std.text.push(mut s, "bytes ")
+    std.text.push_u64(mut s, start)
+    std.text.push(mut s, "-")
+    std.text.push_u64(mut s, end)
+    std.text.push(mut s, "/")
+    std.text.push_u64(mut s, size)
+    s
+}
+
+priv fn unsatisfiable_content_range(size: u64) -> str {
+    let s: str = std.text.with_capacity(24u64)
+    std.text.push(mut s, "bytes */")
+    std.text.push_u64(mut s, size)
+    s
+}
+
+/// Writes the little-endian response plan into `out`.
+///
+/// Layout:
+///   0: kind u8
+///   1: send_body u8
+///   2..4: status u16 LE
+///   4..12: start u64 LE
+///   12..20: end u64 LE (inclusive)
+///   20..28: content_length u64 LE
+///   28..32: content_range_len u32 LE
+///   32..: content_range UTF-8 bytes
+///
+/// Returns the number of bytes written, or `0` when `out` is too small.
+priv fn write_plan(
+    mut out: [u8],
+    kind: u8,
+    send_body: u8,
+    status: u16,
+    start: u64,
+    end: u64,
+    content_length: u64,
+    content_range: str,
+) -> u32 {
+    let cr_len: u64 = content_range.len()
+    let total: u64 = PLAN_HEADER_BYTES + cr_len
+    if total > out.len() {
+        return 0u32
+    }
+    out[0u64] = kind
+    out[1u64] = send_body
+    std.bytes.store_u16_le_slice(mut out, 2u64, status)
+    std.bytes.store_u64_le_slice(mut out, 4u64, start)
+    std.bytes.store_u64_le_slice(mut out, 12u64, end)
+    std.bytes.store_u64_le_slice(mut out, 20u64, content_length)
+    std.bytes.store_u32_le_slice(mut out, 28u64, cr_len.to_u32())
+    let src: [u8] = content_range
+    for i in 0..cr_len {
+        out[PLAN_HEADER_BYTES + i] = src[i]
+    }
+    total.to_u32()
+}
+
+@export("worker_plan")
+pub fn worker_plan(
+    method: [u8],
+    path: [u8],
+    range_present: u32,
+    range: [u8],
+    asset_ok: u32,
+    asset_size: u64,
+    mut out: [u8],
+) -> u32 {
+    plan_response(method, path, range_present, range, asset_ok, asset_size, mut out)
+}
+
+/// Plain Blood entry point behind the `worker_plan` export (also callable from
+/// Blood tests; `@export` roots cannot be called from Blood code).
+pub fn plan_response(
+    method: [u8],
+    path: [u8],
+    range_present: u32,
+    range: [u8],
+    asset_ok: u32,
+    asset_size: u64,
+    mut out: [u8],
+) -> u32 {
+    let method_text: str = std.text.from_utf8_slice(method) ?? ""
+    let path_text: str = std.text.from_utf8_slice(path) ?? ""
+
+    if path_text != OG_VIDEO_PATH {
+        return write_plan(mut out, KIND_DELEGATE, 0u8, 0u16, 0u64, 0u64, 0u64, "")
+    }
+
+    let is_get: bool = method_text == "GET"
+    if !is_get && method_text != "HEAD" {
+        return write_plan(
+            mut out,
+            KIND_METHOD_NOT_ALLOWED,
+            1u8,
+            STATUS_METHOD_NOT_ALLOWED,
+            0u64,
+            0u64,
+            0u64,
+            "",
+        )
+    }
+
+    if asset_ok == 0u32 {
+        return write_plan(mut out, KIND_NEED_ASSET, 0u8, 0u16, 0u64, 0u64, 0u64, "")
+    }
+
+    let send_body: u8 = if is_get { 1u8 } else { 0u8 }
+    if range_present == 0u32 {
+        return write_plan(
+            mut out,
+            KIND_FULL,
+            send_body,
+            STATUS_OK,
+            0u64,
+            0u64,
+            asset_size,
+            "",
+        )
+    }
+
+    let range_text: str = std.text.from_utf8_slice(range) ?? ""
+    let parsed: ParsedRange = parse_range(range_text, asset_size)
+    if parsed.kind == RANGE_PARTIAL {
+        let cr: str = partial_content_range(parsed.start, parsed.end, asset_size)
+        return write_plan(
+            mut out,
+            KIND_PARTIAL,
+            send_body,
+            STATUS_PARTIAL,
+            parsed.start,
+            parsed.end,
+            parsed.end - parsed.start + 1u64,
+            cr,
+        )
+    }
+    if parsed.kind == RANGE_UNSATISFIABLE {
+        let cr: str = unsatisfiable_content_range(asset_size)
+        return write_plan(
+            mut out,
+            KIND_UNSATISFIABLE,
+            0u8,
+            STATUS_UNSATISFIABLE,
+            0u64,
+            0u64,
+            0u64,
+            cr,
+        )
+    }
+
+    // Missing/malformed/multi-range headers are ignored: serve the whole file.
+    write_plan(
+        mut out,
+        KIND_FULL,
+        send_body,
+        STATUS_OK,
+        0u64,
+        0u64,
+        asset_size,
+        "",
+    )
+}

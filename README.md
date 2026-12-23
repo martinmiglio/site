@@ -3,11 +3,14 @@
 My personal site. Live at [martinmiglio.dev](https://martinmiglio.dev).
 
 Minimal Blood-driven static site: build-time HTML rendered by Blood WASM
-(`blood-ui/src/ui.blood`) with CSS via Vite + Tailwind, a Blood WASM DOM
-runtime for navigation/contact state, and a Blood WASM canvas capsule
-background. Deployed on Cloudflare Workers via Alchemy. See
-[`blood/README.md`](./blood/README.md) and [`blood-ui/README.md`](./blood-ui/README.md)
-for the pinned Blood toolchain and committed wasm artifacts.
+(`blood-ui/src/markup_templates.blood` + `blood-ui/src/markup.blood`) with CSS
+via Vite + Tailwind, a Blood WASM DOM runtime for navigation/contact state, a
+Blood WASM canvas capsule background, and a Blood WASM `/og-video.mp4` Range
+planner behind a thin Cloudflare Worker shim. Deployed on Cloudflare Workers
+via Alchemy. See [`blood/README.md`](./blood/README.md),
+[`blood-ui/README.md`](./blood-ui/README.md) and
+[`blood-worker/README.md`](./blood-worker/README.md) for the pinned Blood
+toolchain and committed wasm artifacts.
 
 ## Deployments
 

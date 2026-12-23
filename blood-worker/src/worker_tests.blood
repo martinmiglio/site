@@ -1,0 +1,240 @@
+namespace blood_worker
+
+priv const OUT_CAP: u64 = 256u64
+
+priv struct PlanView {
+    len: u32
+    kind: u8
+    send_body: u8
+    status: u16
+    start: u64
+    end: u64
+    content_length: u64
+    content_range: str
+}
+
+priv fn run_plan(
+    method: str,
+    path: str,
+    range_present: u32,
+    range: str,
+    asset_ok: u32,
+    asset_size: u64,
+) -> PlanView {
+    let out: [u8; 256] = [0u8; 256]
+    let n: u32 = plan_response(
+        method,
+        path,
+        range_present,
+        range,
+        asset_ok,
+        asset_size,
+        mut out,
+    )
+    if n == 0u32 {
+        return PlanView {
+            len: 0u32,
+            kind: 0u8,
+            send_body: 0u8,
+            status: 0u16,
+            start: 0u64,
+            end: 0u64,
+            content_length: 0u64,
+            content_range: "",
+        }
+    }
+    let nu: u64 = n.to_u64()
+    let cr_len: u64 = std.bytes.load_u32_le(out, 28u64).to_u64()
+    assert nu == 32u64 + cr_len
+    let cr: str = std.text.from_utf8_slice(out[32u64..nu]) ?? ""
+    PlanView {
+        len: n,
+        kind: out[0u64],
+        send_body: out[1u64],
+        status: std.bytes.load_u16_le(out, 2u64),
+        start: std.bytes.load_u64_le(out, 4u64),
+        end: std.bytes.load_u64_le(out, 12u64),
+        content_length: std.bytes.load_u64_le(out, 20u64),
+        content_range: cr,
+    }
+}
+
+priv fn assert_partial(
+    method: str,
+    range: str,
+    size: u64,
+    start: u64,
+    end: u64,
+    send_body: u8,
+) {
+    let p: PlanView = run_plan(method, "/og-video.mp4", 1u32, range, 1u32, size)
+    assert p.len > 0u32
+    assert p.kind == KIND_PARTIAL
+    assert p.status == STATUS_PARTIAL
+    assert p.send_body == send_body
+    assert p.start == start
+    assert p.end == end
+    assert p.content_length == end - start + 1u64
+    let expected: str = partial_content_range(start, end, size)
+    assert p.content_range == expected
+}
+
+priv fn assert_unsatisfiable(method: str, range: str, size: u64) {
+    let p: PlanView = run_plan(method, "/og-video.mp4", 1u32, range, 1u32, size)
+    assert p.len > 0u32
+    assert p.kind == KIND_UNSATISFIABLE
+    assert p.status == STATUS_UNSATISFIABLE
+    assert p.send_body == 0u8
+    assert p.start == 0u64
+    assert p.end == 0u64
+    assert p.content_length == 0u64
+    assert p.content_range == unsatisfiable_content_range(size)
+}
+
+priv fn assert_full(method: str, range_present: u32, range: str, size: u64, send_body: u8) {
+    let p: PlanView = run_plan(method, "/og-video.mp4", range_present, range, 1u32, size)
+    assert p.len > 0u32
+    assert p.kind == KIND_FULL
+    assert p.status == STATUS_OK
+    assert p.send_body == send_body
+    assert p.start == 0u64
+    assert p.end == 0u64
+    assert p.content_length == size
+    assert p.content_range == ""
+}
+
+test "delegates paths other than /og-video.mp4 before method checks" {
+    let p: PlanView = run_plan("GET", "/about", 0u32, "", 0u32, 0u64)
+    assert p.len == 32u32
+    assert p.kind == KIND_DELEGATE
+    assert p.send_body == 0u8
+    assert p.status == 0u16
+    assert p.content_length == 0u64
+    assert p.content_range == ""
+
+    let post: PlanView = run_plan("POST", "/og-video.mp4?v1", 1u32, "bytes=0-1", 1u32, 10u64)
+    assert post.kind == KIND_DELEGATE
+}
+
+test "asks for the asset on GET/HEAD og requests before Range parsing" {
+    for method in ["GET", "HEAD"] {
+        let p: PlanView = run_plan(method, "/og-video.mp4", 1u32, "bytes=0-1", 0u32, 0u64)
+        assert p.len == 32u32
+        assert p.kind == KIND_NEED_ASSET
+        assert p.send_body == 0u8
+        assert p.status == 0u16
+        assert p.content_length == 0u64
+        assert p.content_range == ""
+    }
+}
+
+test "rejects methods other than GET and HEAD with 405" {
+    let p: PlanView = run_plan("POST", "/og-video.mp4", 0u32, "", 1u32, 10u64)
+    assert p.len == 32u32
+    assert p.kind == KIND_METHOD_NOT_ALLOWED
+    assert p.status == STATUS_METHOD_NOT_ALLOWED
+    assert p.send_body == 1u8
+    assert p.content_length == 0u64
+    assert p.content_range == ""
+
+    let put: PlanView = run_plan("PUT", "/og-video.mp4", 0u32, "", 0u32, 0u64)
+    assert put.kind == KIND_METHOD_NOT_ALLOWED
+    assert put.status == 405u16
+}
+
+test "missing Range serves the full file with GET body and HEAD without" {
+    assert_full("GET", 0u32, "", 10u64, 1u8)
+    assert_full("HEAD", 0u32, "", 10u64, 0u8)
+    assert_full("GET", 0u32, "", 0u64, 1u8)
+    assert_full("HEAD", 0u32, "", 0u64, 0u8)
+}
+
+test "closed, open-ended and suffix ranges become 206 slices" {
+    assert_partial("GET", "bytes=0-9", 100u64, 0u64, 9u64, 1u8)
+    assert_partial("GET", "bytes=90-", 100u64, 90u64, 99u64, 1u8)
+    assert_partial("GET", "bytes=-10", 100u64, 90u64, 99u64, 1u8)
+    assert_partial("GET", "bytes=0-0", 10u64, 0u64, 0u64, 1u8)
+    assert_partial("GET", "bytes=000-001", 100u64, 0u64, 1u64, 1u8)
+}
+
+test "clamps an end past the file size and suffix ranges to the whole file" {
+    assert_partial("GET", "bytes=90-300", 100u64, 90u64, 99u64, 1u8)
+    assert_partial("GET", "bytes=-500", 10u64, 0u64, 9u64, 1u8)
+    assert_partial("GET", "bytes=-10", 10u64, 0u64, 9u64, 1u8)
+}
+
+test "HEAD range responses keep the slice size but send no body" {
+    assert_partial("HEAD", "bytes=2-5", 10u64, 2u64, 5u64, 0u8)
+    assert_partial("HEAD", "bytes=0-", 10u64, 0u64, 9u64, 0u8)
+    assert_partial("HEAD", "bytes=-3", 10u64, 7u64, 9u64, 0u8)
+}
+
+test "reports unsatisfiable ranges with 416 and bytes */size" {
+    assert_unsatisfiable("GET", "bytes=100-", 100u64)
+    assert_unsatisfiable("GET", "bytes=5-1", 100u64)
+    assert_unsatisfiable("GET", "bytes=-0", 100u64)
+    assert_unsatisfiable("HEAD", "bytes=50-", 10u64)
+    assert_unsatisfiable("GET", "bytes=0-0", 0u64)
+    assert_unsatisfiable("GET", "bytes=0-", 0u64)
+    assert_unsatisfiable("GET", "bytes=-5", 0u64)
+}
+
+test "ignores malformed and multi-range headers" {
+    assert_full("GET", 1u32, "items=0-1", 100u64, 1u8)
+    assert_full("GET", 1u32, "bytes=0-1,4-5", 100u64, 1u8)
+    assert_full("GET", 1u32, "bytes=-", 100u64, 1u8)
+    assert_full("GET", 1u32, "", 100u64, 1u8)
+    assert_full("GET", 1u32, "bytes=1-2-3", 100u64, 1u8)
+    assert_full("GET", 1u32, "bytes=+1-2", 100u64, 1u8)
+    assert_full("GET", 1u32, "bytes=--", 100u64, 1u8)
+    assert_full("GET", 1u32, "bytes=0-1,4-5", 0u64, 1u8)
+    assert_full("HEAD", 1u32, "items=0-1", 100u64, 0u8)
+}
+
+test "accepts a case-insensitive range unit and surrounding whitespace" {
+    assert_partial("GET", "Bytes=0-1", 100u64, 0u64, 1u64, 1u8)
+    assert_partial("GET", "BYTES=0-1", 100u64, 0u64, 1u64, 1u8)
+    assert_partial("GET", "  bytes=0-1  ", 100u64, 0u64, 1u64, 1u8)
+}
+
+test "decimal parsing saturates instead of trapping on overflow" {
+    assert_unsatisfiable("GET", "bytes=18446744073709551615-", 100u64)
+    assert_unsatisfiable("GET", "bytes=18446744073709551616-", 100u64)
+    assert_unsatisfiable("GET", "bytes=999999999999999999999999999999999999999-", 100u64)
+    assert_partial(
+        "GET",
+        "bytes=0-18446744073709551616",
+        100u64,
+        0u64,
+        99u64,
+        1u8,
+    )
+    assert_partial(
+        "GET",
+        "bytes=-18446744073709551616",
+        100u64,
+        0u64,
+        99u64,
+        1u8,
+    )
+}
+
+test "returns zero when the output slice cannot hold the plan" {
+    let tiny: [u8; 31] = [0u8; 31]
+    assert plan_response("GET", "/og-video.mp4", 0u32, "", 1u32, 10u64, mut tiny) == 0u32
+
+    let header_only: [u8; 32] = [0u8; 32]
+    assert plan_response("GET", "/og-video.mp4", 0u32, "", 1u32, 10u64, mut header_only) == 32u32
+    assert plan_response(
+        "GET",
+        "/og-video.mp4",
+        1u32,
+        "bytes=0-1",
+        1u32,
+        10u64,
+        mut header_only,
+    ) == 0u32
+
+    let exact: [u8; 42] = [0u8; 42]
+    assert plan_response("GET", "/og-video.mp4", 1u32, "bytes=50-", 1u32, 10u64, mut exact) == 42u32
+}

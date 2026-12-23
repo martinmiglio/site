@@ -77,7 +77,7 @@ jobs:
           fi
           blood=false
           if printf '%s\n' "$files" |
-            grep -Eq '^(blood/|blood-ui/|public/blood/|public/blood-ui/|\.github/workflows/check\.yml$|package\.json$)'; then
+            grep -Eq '^(blood/|blood-ui/|blood-worker/|src/blood-worker/|src/worker\.ts$|src/worker\.test\.ts$|public/blood/|public/blood-ui/|\.github/workflows/check\.yml$|package\.json$)'; then
             blood=true
           fi
           echo "blood=$blood" >> "$GITHUB_OUTPUT"
@@ -149,13 +149,40 @@ jobs:
           BLOOD_SRC: ${{ runner.temp }}/blood-src
         run: bash blood-ui/build-ci.sh
 
+      - name: Build Blood worker wasm
+        env:
+          BLOOD_SRC: ${{ runner.temp }}/blood-src
+        run: bash blood-worker/build-ci.sh
+
+      - name: Test Blood packages
+        env:
+          BLOOD_CC: /usr/bin/clang-23
+        run: |
+          set -euo pipefail
+          blood="$HOME/.blood/bin/blood"
+          for pkg in blood-ui blood-worker; do
+            db="$RUNNER_TEMP/blood-${pkg}-test-db"
+            rm -rf "$db"
+            (
+              cd "$pkg"
+              "$blood" --db "$db" load .
+              "$blood" --db "$db" check .
+              "$blood" --db "$db" lint .
+              "$blood" --db "$db" test .
+            )
+          done
+
       - name: Validate Blood artifacts
         run: |
           set -euo pipefail
-          ls -lh public/blood public/blood-ui
+          ls -lh public/blood public/blood-ui src/blood-worker
           bun run blood:check
           bun -e '
-            for (const path of ["public/blood/surface.wasm", "public/blood-ui/ui.wasm"]) {
+            for (const path of [
+              "public/blood/surface.wasm",
+              "public/blood-ui/ui.wasm",
+              "src/blood-worker/worker.wasm"
+            ]) {
               const bytes = await Bun.file(path).arrayBuffer()
               if (!WebAssembly.validate(bytes)) {
                 console.error(`${path} failed WebAssembly.validate`)
