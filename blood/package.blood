@@ -1,0 +1,9 @@
+Package {
+    name: "preview"
+    deps: [
+        Dep { name: "ui", source: .Path { path: "../ui" }, allow_ffi: true },
+        Dep { name: "ui.web", source: .Path { path: "../ui/web" } },
+    ]
+    ffi: Ffi { symbols: ["open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_*"] }
+    batches: [Batch { name: "preview", include: ["pkg/preview/*.blood"] }]
+}

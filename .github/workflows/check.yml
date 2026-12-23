@@ -42,5 +42,122 @@ jobs:
       - name: Test
         run: bun run test
 
+      - name: Check Blood background assets
+        env:
+          VITE_BLOOD_BG: '1'
+        run: bun run blood:check
+
       - name: Build
         run: bun run build
+
+  changes:
+    name: Detect Blood-related changes
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    outputs:
+      blood: ${{ steps.filter.outputs.blood }}
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Filter changed paths
+        id: filter
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags origin "refs/heads/${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}"
+            files=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+          else
+            before="${{ github.event.before }}"
+            if [ -z "$before" ] || [ "$before" = "0000000000000000000000000000000000000000" ]; then
+              files=$(git ls-files)
+            else
+              files=$(git diff --name-only "$before" HEAD)
+            fi
+          fi
+          blood=false
+          if printf '%s\n' "$files" |
+            grep -Eq '^(blood/|public/blood/|\.github/workflows/check\.yml$|package\.json$)'; then
+            blood=true
+          fi
+          echo "blood=$blood" >> "$GITHUB_OUTPUT"
+          echo "Blood-related changes: $blood"
+
+  blood:
+    name: Blood wasm background (experimental)
+    needs: changes
+    if: needs.changes.outputs.blood == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install LLVM 23
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key |
+            sudo gpg --dearmor --yes -o /usr/share/keyrings/apt-llvm.gpg
+          echo "deb [signed-by=/usr/share/keyrings/apt-llvm.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" |
+            sudo tee /etc/apt/sources.list.d/apt-llvm-23.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang-23 lld-23 libclang-rt-23-dev rsync
+          clang-23 --version | head -1
+          wasm-ld-23 --version
+
+      - name: Check x86-64-v3 CPU support
+        run: |
+          set -euo pipefail
+          flags=$(grep -m1 '^flags' /proc/cpuinfo)
+          for f in avx avx2 bmi1 bmi2 fma f16c movbe abm sse4_2; do
+            if ! grep -qw "$f" <<<"$flags"; then
+              echo "::error::runner lacks x86-64-v3 flag '$f'; Blood's prebuilt compiler needs it"
+              exit 1
+            fi
+          done
+          echo "Runner supports x86-64-v3; using the native Blood compiler."
+
+      - name: Cache Blood v0.0.19 toolchain
+        uses: actions/cache@v5
+        with:
+          path: ~/.blood/toolchains/v0.0.19
+          key: blood-toolchain-v0.0.19-linux-x86_64
+
+      - name: Install Blood v0.0.19
+        run: |
+          set -euo pipefail
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.19/tools/install/install.sh \
+            -o "$RUNNER_TEMP/install-blood.sh"
+          sh "$RUNNER_TEMP/install-blood.sh" --version 0.0.19 --root "$HOME/.blood"
+          "$HOME/.blood/bin/blood" --version
+
+      - name: Clone Blood v0.0.19 source
+        run: git clone --depth 1 --branch v0.0.19 https://github.com/anomalyco/blood.git "$RUNNER_TEMP/blood-src"
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Build Blood background
+        env:
+          BLOOD_SRC: ${{ runner.temp }}/blood-src
+        run: bash blood/build-ci.sh
+
+      - name: Validate Blood artifacts
+        env:
+          VITE_BLOOD_BG: '1'
+        run: |
+          set -euo pipefail
+          ls -lh public/blood
+          bun run blood:check
+          bun -e '
+            const bytes = await Bun.file("public/blood/surface.wasm").arrayBuffer()
+            if (!WebAssembly.validate(bytes)) {
+              console.error("public/blood/surface.wasm failed WebAssembly.validate")
+              process.exit(1)
+            }
+            console.log("surface.wasm valid:", bytes.byteLength, "bytes")
+          '
