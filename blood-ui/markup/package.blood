@@ -1,0 +1,14 @@
+/// Blood markup module for the static site: owns build-time document/SEO/sitemap
+/// markup and the compile-time HTML template engine. It has no host imports and
+/// is built only at build time (blood-ui/markup.wasm, never served). The
+/// namespace stays `blood_ui` so template attributes and derive traits keep
+/// their names.
+Package {
+    name: "blood_ui_markup"
+    src: "src"
+    toolchain: "0.0.19"
+    caps: []
+    ffi: Ffi {
+        symbols: ["render_document", "render_sitemap"]
+    }
+}

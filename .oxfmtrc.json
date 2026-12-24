@@ -19,6 +19,8 @@
     "**/.output",
     "**/.tanstack",
     "**/.nitro",
+    "**/blood-ui/markup.wasm",
+    "**/src/blood-site/golden/**",
     "**/bun.lockb"
   ]
 }

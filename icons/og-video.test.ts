@@ -31,8 +31,7 @@ describe('og:video artifact', () => {
   const video = readFileSync(VIDEO)
   const boxes = topLevelBoxes(video)
 
-  it('is committed and under the 300 KB budget', () => {
-    expect(video.byteLength).toBeGreaterThan(0)
+  it('stays under the 300 KB budget', () => {
     expect(video.byteLength).toBeLessThan(MAX_BYTES)
   })
 

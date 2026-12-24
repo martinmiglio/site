@@ -1,0 +1,72 @@
+name: Setup Blood
+description: Install the pinned Blood toolchain + LLVM 23 and build the requested wasm modules on the runner.
+inputs:
+  build:
+    description: Comma-separated wasm targets to build (markup, worker)
+    required: false
+    default: markup
+
+runs:
+  using: composite
+  steps:
+    - name: Install LLVM 23
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update -qq
+        curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key |
+          sudo gpg --dearmor --yes -o /usr/share/keyrings/apt-llvm.gpg
+        echo "deb [signed-by=/usr/share/keyrings/apt-llvm.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" |
+          sudo tee /etc/apt/sources.list.d/apt-llvm-23.list >/dev/null
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends clang-23 lld-23 libclang-rt-23-dev
+        clang-23 --version | head -1
+        wasm-ld-23 --version
+
+    - name: Read pinned Blood version
+      id: version
+      shell: bash
+      run: |
+        set -euo pipefail
+        version="$(tr -d '[:space:]' < .blood-version)"
+        if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+          echo "::error::invalid .blood-version: '$version'"
+          exit 1
+        fi
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        echo "Blood version: $version"
+
+    - name: Cache Blood toolchain
+      uses: actions/cache@v5
+      with:
+        path: ~/.blood/toolchains/v${{ steps.version.outputs.version }}
+        key: blood-toolchain-v${{ steps.version.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
+
+    - name: Install Blood v${{ steps.version.outputs.version }}
+      shell: bash
+      env:
+        BLOOD_VERSION: ${{ steps.version.outputs.version }}
+      run: |
+        set -euo pipefail
+        curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v${BLOOD_VERSION}/tools/install/install.sh" \
+          -o "$RUNNER_TEMP/install-blood.sh"
+        sh "$RUNNER_TEMP/install-blood.sh" --version "$BLOOD_VERSION" --root "$HOME/.blood"
+        got="$("$HOME/.blood/bin/blood" --version)"
+        echo "$got"
+        if [[ "$got" != *"$BLOOD_VERSION"* ]]; then
+          echo "::error::installed Blood version '$got' does not match .blood-version ($BLOOD_VERSION)"
+          exit 1
+        fi
+
+    - name: Cache Blood markup wasm
+      if: contains(inputs.build, 'markup')
+      id: markup-cache
+      uses: actions/cache@v5
+      with:
+        path: blood-ui/markup.wasm
+        key: blood-markup-${{ runner.os }}-${{ hashFiles('.blood-version', 'blood-ui/markup/**', 'blood-ui/build.sh', 'blood-ui/build-ci.sh') }}
+
+    - name: Build Blood markup wasm
+      if: contains(inputs.build, 'markup') && steps.markup-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: bash blood-ui/build-ci.sh

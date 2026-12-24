@@ -1,0 +1,122 @@
+/// Shared text, escaping, route and output helpers for the Blood markup renderer.
+namespace blood_ui
+
+/// The four document routes the build-time renderer knows how to emit.
+@derive(Copy, Eq)
+priv enum Page {
+    Home,
+    About,
+    Cv,
+    NotFound,
+}
+
+/// Appends `value` to `out`, escaping `& < >` and, when `attr` is true, `" '`.
+priv fn push_escaped(mut out: str, value: str, attr: bool) {
+    let n: u64 = value.len()
+    let run: u64 = 0
+    for i in 0..n {
+        let c: u8 = value.byte(i)
+        if c == '&' || c == '<' || c == '>' || (attr && (c == '"' || c == '\'')) {
+            if i > run {
+                std.text.push(mut out, value[run..i])
+            }
+            if c == '&' {
+                std.text.push(mut out, "&amp;")
+            } else if c == '<' {
+                std.text.push(mut out, "&lt;")
+            } else if c == '>' {
+                std.text.push(mut out, "&gt;")
+            } else if c == '"' {
+                std.text.push(mut out, "&quot;")
+            } else {
+                std.text.push(mut out, "&#39;")
+            }
+            run = i + 1
+        }
+    }
+    if run < n {
+        std.text.push(mut out, value[run..n])
+    }
+}
+
+/// XML 1.0 forbids C0 controls other than tab, LF and CR.
+priv fn is_invalid_xml_control(c: u8) -> bool {
+    c < 32 && c != '\t' && c != '\n' && c != '\r'
+}
+
+/// Appends `value` escaped as XML element text: `& < > " '` use XML entities and
+/// invalid XML 1.0 control bytes become U+FFFD so the result stays well-formed.
+priv fn push_xml_text_escaped(mut out: str, value: str) {
+    let n: u64 = value.len()
+    let run: u64 = 0
+    for i in 0..n {
+        let c: u8 = value.byte(i)
+        if c == '&' || c == '<' || c == '>' || c == '"' || c == '\'' || is_invalid_xml_control(c) {
+            if i > run {
+                std.text.push(mut out, value[run..i])
+            }
+            if c == '&' {
+                std.text.push(mut out, "&amp;")
+            } else if c == '<' {
+                std.text.push(mut out, "&lt;")
+            } else if c == '>' {
+                std.text.push(mut out, "&gt;")
+            } else if c == '"' {
+                std.text.push(mut out, "&quot;")
+            } else if c == '\'' {
+                std.text.push(mut out, "&apos;")
+            } else {
+                std.text.push_scalar(mut out, 0xFFFD)
+            }
+            run = i + 1
+        }
+    }
+    if run < n {
+        std.text.push(mut out, value[run..n])
+    }
+}
+
+/// Trims whitespace and trailing slashes from a site origin, matching `normalizeSiteUrl`.
+priv fn normalize_site_url(raw: str) -> str {
+    let trimmed: view str = std.text.trim_view(raw)
+    let n: u64 = trimmed.len()
+    let end: u64 = n
+    while end > 0 && trimmed.byte(end - 1) == '/' {
+        end -= 1
+    }
+    if end == n {
+        return trimmed.to_owned()
+    }
+    let out: str = std.text.with_capacity(end)
+    std.text.push(mut out, trimmed[0..end])
+    out
+}
+
+/// Exact page path match for the build-time document renderer (no trailing-slash aliases).
+priv fn page_of(path: str) -> Option<Page> {
+    if path == "/" {
+        return .Some(Page.Home)
+    }
+    if path == "/about" {
+        return .Some(Page.About)
+    }
+    if path == "/cv" {
+        return .Some(Page.Cv)
+    }
+    if path == "/404" {
+        return .Some(Page.NotFound)
+    }
+    .None
+}
+
+/// Copies a rendered UTF-8 document into the caller's output slice.
+/// Returns the byte count written, or `0` when the output does not fit.
+priv fn write_output(html: str, mut out: [u8]) -> u32 {
+    let n: u64 = html.len()
+    if n > out.len() {
+        return 0
+    }
+    let src: [u8] = html
+    let _ = std.slice.copy_bytes(mut out, src)
+    n.to_u32()
+}

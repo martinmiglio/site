@@ -1,0 +1,9 @@
+// expect: template at byte
+// expect: `SafeHtml` hole `safe` is only allowed in element text, not attributes
+namespace blood_ui
+
+@derive(blood_ui.Template)
+@blood_ui.html("<p title=\"{safe}\">x</p>")
+priv struct SafeHtmlInAttr {
+    priv safe: SafeHtml
+}

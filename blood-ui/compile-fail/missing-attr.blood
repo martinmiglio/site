@@ -1,0 +1,7 @@
+// expect: missing `@blood_ui.html("...")` template attribute
+namespace blood_ui
+
+@derive(blood_ui.Template)
+priv struct MissingAttr {
+    priv name: str
+}

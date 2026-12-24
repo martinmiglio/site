@@ -1,0 +1,5 @@
+// expect: `blood_ui.html` is a template attribute for `@derive(blood_ui.Template)`, not a derive trait
+namespace blood_ui
+
+@derive(blood_ui.html)
+priv struct DirectHtml {}

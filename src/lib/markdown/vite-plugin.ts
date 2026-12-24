@@ -10,6 +10,7 @@ import { MARKDOWN_OUTPUTS } from './render'
  *
  * Mirrors `resume/vite-plugin.ts`: run once per process, strict during builds
  * and best-effort in dev so a bad edit surfaces without killing `vite dev`.
+ * In dev the mirrors are re-rendered when their source data or renderers change.
  */
 export function staticMarkdownPlugin(): Plugin {
   let root = process.cwd()
@@ -37,6 +38,16 @@ export function staticMarkdownPlugin(): Plugin {
     render(strict)
   }
 
+  function isSource(file: string): boolean {
+    const normalized = file.replaceAll('\\', '/')
+    return (
+      normalized.includes('src/data/') ||
+      normalized.endsWith('content/site.json') ||
+      normalized.endsWith('src/lib/markdown/render.ts') ||
+      normalized.endsWith('src/lib/site.ts')
+    )
+  }
+
   return {
     name: 'static-markdown',
     configResolved(config) {
@@ -45,9 +56,12 @@ export function staticMarkdownPlugin(): Plugin {
     buildStart() {
       runOnce(true)
     },
-    configureServer() {
+    configureServer(server) {
       setImmediate(() => {
         runOnce(false)
+      })
+      server.watcher.on('change', (file) => {
+        if (isSource(file)) render(false)
       })
     }
   }

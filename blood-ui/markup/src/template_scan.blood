@@ -1,0 +1,877 @@
+/// Pure compile-time scanner and HTML-context annotator for `blood_ui.Template`.
+///
+/// Template text is tokenized into static text, `{path}` holes, `{#each path as name}...{/each}`
+/// loops and `{#if path}...{:else}...{/if}` conditionals. A small HTML state machine then
+/// classifies every hole by the context it appears in (element text, quoted attribute text or a
+/// URL attribute) and refuses holes or blocks in unsafe contexts (tag/attribute names, unquoted
+/// values, `on*`/`style`/`srcdoc`/`srcset`/`imagesrcset`/`ping` attributes, meta refresh
+/// `content`, comments, `<script>` and `<style>`).
+/// Supported URL attributes are `href`, `xlink:href`, `src`, `action`, `formaction`, `poster`,
+/// `cite` and `data`. A mixed URL value (static text plus holes) is refused unless the static
+/// prefix before its first hole establishes a safe relative context (`/`, `#`, `?`) or an allowed
+/// `http:`, `https:` or `mailto:` scheme.
+/// Blocks must start and end in the same HTML context; static-only blocks in an unquoted attribute
+/// value are allowed only because they cannot introduce a hole or change context.
+namespace blood_ui
+
+/// A template syntax or context error, with the byte offset in the template text.
+pub struct TemplateError {
+    pub at: u64,
+    pub message: str,
+}
+
+/// How a `{path}` hole is written into the HTML output.
+@derive(Copy)
+pub enum HoleContext {
+    /// Element text: HTML-escape the value.
+    Text,
+    /// Quoted attribute value: attribute-escape the value.
+    AttrText,
+    /// A whole-value URL attribute (`href`, `src`, ...): scheme-check then attribute-escape.
+    AttrUrl,
+    /// A hole mixed with static text in a URL attribute: percent-encode then attribute-escape.
+    AttrUrlPart,
+}
+
+/// One node of the scanned template tree.
+pub enum TemplateNode {
+    Text { text: str },
+    Hole { path: Vec<str>, ctx: HoleContext, at: u64 },
+    Each { path: Vec<str>, binder: str, body: Vec<TemplateNode>, at: u64 },
+    If { path: Vec<str>, negated: bool, then_body: Vec<TemplateNode>, else_body: Vec<TemplateNode>, at: u64 },
+}
+
+/// Scans `text` into a context-annotated template tree, refusing malformed braces/blocks and
+/// holes in unsafe HTML contexts.
+pub fn scan_template(text: str) -> Vec<TemplateNode> fails { TemplateError } {
+    let toks: Vec<TokKind> = tokenize(text)?
+    let cursor: ParseCursor = ParseCursor { toks, at: 0 }
+    let (raw, stop) = parse_seq(mut cursor, ParseContext.Top)?
+    match stop {
+        Stop.Eof => (),
+        Stop.Else | Stop.EndIf | Stop.EndEach => {
+            fail TemplateError { at: 0, message: "unexpected template block terminator" }
+        }
+    }
+    let st: HtmlState = HtmlState {
+        mode: HtmlMode.Text,
+        tag: "",
+        attr: "",
+        phase: AttrPhase.Between,
+        quote: 0,
+        value_start: 0,
+        meta_refresh: false,
+    }
+    annotate_nodes(text, move raw, mut st)?
+}
+
+// ── Tokenization ────────────────────────────────────────────────────────────────────────────
+
+priv enum TokKind {
+    Text { raw_start: u64, raw_end: u64, text: str },
+    Hole { path: Vec<str>, at: u64, end: u64 },
+    EachStart { path: Vec<str>, binder: str, at: u64 },
+    IfStart { path: Vec<str>, negated: bool, at: u64 },
+    Else { at: u64 },
+    EndEach { at: u64 },
+    EndIf { at: u64 },
+}
+
+priv fn is_ident_start(c: u8) -> bool {
+    std.text.is_ascii_alpha(c) || c == '_'
+}
+
+priv fn is_ident_char(c: u8) -> bool {
+    is_ident_start(c) || std.text.is_ascii_digit(c)
+}
+
+priv fn valid_ident(s: str) -> bool {
+    if s.len() == 0 { return false }
+    if !is_ident_start(s.byte(0)) { return false }
+    for i in 1..s.len() {
+        if !is_ident_char(s.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn parse_path(raw: str, at: u64) -> Vec<str> fails { TemplateError } {
+    if raw.len() == 0 {
+        fail TemplateError { at, message: "empty template path" }
+    }
+    let parts: Vec<str> = std.text.split(raw, ".")
+    for part in parts {
+        if !valid_ident(part) {
+            fail TemplateError { at, message: "invalid template path `${raw}`" }
+        }
+    }
+    parts
+}
+
+priv fn parse_tag(inner: str, at: u64, end: u64) -> TokKind fails { TemplateError } {
+    if inner.len() == 0 {
+        fail TemplateError { at, message: "empty `{}` hole" }
+    }
+    let first: u8 = inner.byte(0)
+    if first == '#' {
+        let rest: view str = inner[1..inner.len()]
+        let words: Vec<str> = std.text.split_whitespace(rest)
+        if words.len() == 0 {
+            fail TemplateError { at, message: "empty block tag" }
+        }
+        if words[0] == "each" {
+            if words.len() != 4 || words[2] != "as" {
+                fail TemplateError { at, message: "expected `{#each path as name}`" }
+            }
+            let path: Vec<str> = parse_path(words[1], at)?
+            if !valid_ident(words[3]) {
+                fail TemplateError { at, message: "invalid loop binder `${words[3]}`" }
+            }
+            return TokKind.EachStart { path, binder: words[3].clone(), at }
+        }
+        if words[0] == "if" {
+            if words.len() != 2 {
+                fail TemplateError { at, message: "expected `{#if path}`" }
+            }
+            let raw: str = words[1].clone()
+            let negated: bool = raw.len() > 0 && raw.byte(0) == '!'
+            let path_raw: str = if negated { raw[1..raw.len()].clone() } else { raw }
+            if path_raw.len() == 0 {
+                fail TemplateError { at, message: "expected a path after `!` in `{#if}`" }
+            }
+            let path: Vec<str> = parse_path(path_raw, at)?
+            return TokKind.IfStart { path, negated, at }
+        }
+        fail TemplateError { at, message: "unknown block tag `#${words[0]}`" }
+    }
+    if first == ':' {
+        if inner == ":else" { return TokKind.Else { at } }
+        fail TemplateError { at, message: "unknown tag `{${inner}}`" }
+    }
+    if first == '/' {
+        if inner == "/each" { return TokKind.EndEach { at } }
+        if inner == "/if" { return TokKind.EndIf { at } }
+        fail TemplateError { at, message: "unknown closing tag `{${inner}}`" }
+    }
+    let path: Vec<str> = parse_path(inner, at)?
+    TokKind.Hole { path, at, end }
+}
+
+priv fn tokenize(text: str) -> Vec<TokKind> fails { TemplateError } {
+    let toks: Vec<TokKind> = Vec.new()
+    let n: u64 = text.len()
+    let i: u64 = 0
+    let chunk_start: u64 = 0
+    let buf: str = ""
+    while i < n {
+        let c: u8 = text.byte(i)
+        if c == '{' {
+            if i + 1 < n && text.byte(i + 1) == '{' {
+                std.text.push(mut buf, "{")
+                i += 2
+            } else {
+                if buf.len() > 0 {
+                    toks.push(TokKind.Text { raw_start: chunk_start, raw_end: i, text: buf.clone() })
+                    buf = ""
+                }
+                let j: u64 = i + 1
+                while j < n && text.byte(j) != '}' {
+                    j += 1
+                }
+                if j >= n {
+                    fail TemplateError { at: i, message: "unclosed `{`" }
+                }
+                let inner: str = text[i + 1..j].clone()
+                let tok: TokKind = parse_tag(inner, i, j + 1)?
+                toks.push(tok)
+                i = j + 1
+                chunk_start = i
+            }
+        } else if c == '}' {
+            if i + 1 < n && text.byte(i + 1) == '}' {
+                std.text.push(mut buf, "}")
+                i += 2
+            } else {
+                fail TemplateError { at: i, message: "unmatched `}`; write `}}` for a literal brace" }
+            }
+        } else {
+            let start: u64 = i
+            while i < n {
+                let b: u8 = text.byte(i)
+                if b == '{' || b == '}' { break }
+                i += 1
+            }
+            std.text.push(mut buf, text[start..i])
+        }
+    }
+    if buf.len() > 0 {
+        toks.push(TokKind.Text { raw_start: chunk_start, raw_end: n, text: buf.clone() })
+    }
+    toks
+}
+
+// ── Block structure ─────────────────────────────────────────────────────────────────────────
+
+priv enum RawNode {
+    Text { raw_start: u64, raw_end: u64, text: str },
+    Hole { path: Vec<str>, at: u64, end: u64 },
+    Each { path: Vec<str>, binder: str, body: Vec<RawNode>, at: u64 },
+    If { path: Vec<str>, negated: bool, then_body: Vec<RawNode>, else_body: Vec<RawNode>, at: u64 },
+}
+
+priv struct ParseCursor {
+    priv toks: Vec<TokKind>,
+    priv at: u64,
+}
+
+@derive(Copy, Eq)
+priv enum ParseContext {
+    Top,
+    IfThen,
+    EachBody,
+    IfElse,
+}
+
+@derive(Copy, Eq)
+priv enum Stop {
+    Eof,
+    Else,
+    EndIf,
+    EndEach,
+}
+
+priv fn parse_seq(mut p: ParseCursor, context: ParseContext) -> (Vec<RawNode>, Stop) fails { TemplateError } {
+    let nodes: Vec<RawNode> = Vec.new()
+    while p.at < p.toks.len() {
+        let tok: TokKind = p.toks[p.at].clone()
+        match tok {
+            TokKind.Text { raw_start, raw_end, text } => {
+                nodes.push(RawNode.Text { raw_start, raw_end, text })
+                p.at += 1
+            }
+            TokKind.Hole { path, at, end } => {
+                nodes.push(RawNode.Hole { path, at, end })
+                p.at += 1
+            }
+            TokKind.EachStart { path, binder, at } => {
+                p.at += 1
+                let (body, stop) = parse_seq(mut p, ParseContext.EachBody)?
+                match stop {
+                    Stop.EndEach => (),
+                    Stop.Eof | Stop.Else | Stop.EndIf => {
+                        fail TemplateError { at, message: "unclosed `{#each ...}`" }
+                    }
+                }
+                nodes.push(RawNode.Each { path, binder, body, at })
+            }
+            TokKind.IfStart { path, negated, at } => {
+                p.at += 1
+                let (then_body, stop1) = parse_seq(mut p, ParseContext.IfThen)?
+                let else_body: Vec<RawNode> = Vec.new()
+                match stop1 {
+                    Stop.Else => {
+                        let (eb, stop2) = parse_seq(mut p, ParseContext.IfElse)?
+                        match stop2 {
+                            Stop.EndIf => { else_body = eb }
+                            Stop.Eof | Stop.Else | Stop.EndEach => {
+                                fail TemplateError { at, message: "unclosed `{#if ...}`" }
+                            }
+                        }
+                    }
+                    Stop.EndIf => (),
+                    Stop.Eof | Stop.EndEach => {
+                        fail TemplateError { at, message: "unclosed `{#if ...}`" }
+                    }
+                }
+                nodes.push(RawNode.If { path, negated, then_body, else_body, at })
+            }
+            TokKind.Else { at } => match context {
+                ParseContext.IfThen => {
+                    p.at += 1
+                    return (nodes, Stop.Else)
+                }
+                ParseContext.Top | ParseContext.EachBody | ParseContext.IfElse => {
+                    fail TemplateError { at, message: "`{:else}` outside `{#if}`" }
+                }
+            }
+            TokKind.EndIf { at } => match context {
+                ParseContext.IfThen | ParseContext.IfElse => {
+                    p.at += 1
+                    return (nodes, Stop.EndIf)
+                }
+                ParseContext.Top | ParseContext.EachBody => {
+                    fail TemplateError { at, message: "unexpected `{/if}`" }
+                }
+            }
+            TokKind.EndEach { at } => match context {
+                ParseContext.EachBody => {
+                    p.at += 1
+                    return (nodes, Stop.EndEach)
+                }
+                ParseContext.Top | ParseContext.IfThen | ParseContext.IfElse => {
+                    fail TemplateError { at, message: "unexpected `{/each}`" }
+                }
+            }
+        }
+    }
+    (nodes, Stop.Eof)
+}
+
+// ── HTML context state machine ──────────────────────────────────────────────────────────────
+
+@derive(Copy, Eq)
+priv enum HtmlMode { Text, Comment, RawText, TagOpen, TagAttrs, EndTag, Decl }
+
+@derive(Copy, Eq)
+priv enum AttrPhase { Between, Name, AfterName, AfterEq, Quoted, Unquoted }
+
+priv struct HtmlState {
+    priv mode: HtmlMode,
+    priv tag: str,
+    priv attr: str,
+    priv phase: AttrPhase,
+    priv quote: u8,
+    priv value_start: u64,
+    priv meta_refresh: bool,
+}
+
+/// Appends `text[at..]`'s scalar to `s`, folding ASCII `A..Z` and preserving non-ASCII
+/// UTF-8 sequences byte-for-byte; returns the offset after that scalar.
+priv fn push_lower_at(mut s: str, text: str, at: u64) -> u64 {
+    let c: u8 = text.byte(at)
+    if c < 128 {
+        std.text.push_byte(mut s, std.text.ascii_lower(c))
+        at + 1
+    } else {
+        let len: u64 = std.text.scalar_len(c)
+        let end: u64 = at + len
+        std.text.push(mut s, text[at..end])
+        end
+    }
+}
+
+priv fn close_tag(mut st: HtmlState) {
+    let raw: bool = std.text.eq_ignore_ascii_case(st.tag, "script")
+        || std.text.eq_ignore_ascii_case(st.tag, "style")
+    st.mode = if raw { HtmlMode.RawText } else { HtmlMode.Text }
+    st.attr = ""
+    st.phase = AttrPhase.Between
+    st.quote = 0
+    st.value_start = 0
+    st.meta_refresh = false
+    if !raw {
+        st.tag = ""
+    }
+}
+
+priv fn record_attr_value(text: str, end: u64, mut st: HtmlState) {
+    if std.text.eq_ignore_ascii_case(st.tag, "meta")
+        && std.text.eq_ignore_ascii_case(st.attr, "http-equiv")
+    {
+        let raw: view str = text[st.value_start..end]
+        let value: view str = std.text.trim_view(raw)
+        if std.text.eq_ignore_ascii_case(value, "refresh") {
+            st.meta_refresh = true
+        }
+    }
+}
+
+priv fn feed_text(text: str, from: u64, to: u64, mut st: HtmlState) -> u64 {
+    let p: u64 = from
+    let c: u8 = text.byte(p)
+    if c != '<' {
+        return p + 1
+    }
+    if p + 1 < to {
+        let nx: u8 = text.byte(p + 1)
+        if nx == '!' {
+            if p + 3 < to && text.byte(p + 2) == '-' && text.byte(p + 3) == '-' {
+                st.mode = HtmlMode.Comment
+                return p + 4
+            }
+            st.mode = HtmlMode.Decl
+            return p + 2
+        }
+        if nx == '?' {
+            st.mode = HtmlMode.Decl
+            return p + 2
+        }
+        if nx == '/' {
+            st.mode = HtmlMode.EndTag
+            st.tag = ""
+            st.attr = ""
+            st.phase = AttrPhase.Between
+            st.quote = 0
+            st.value_start = 0
+            st.meta_refresh = false
+            return p + 2
+        }
+        if std.text.is_ascii_alpha(nx) {
+            st.mode = HtmlMode.TagOpen
+            st.tag = ""
+            st.meta_refresh = false
+            return p + 1
+        }
+        p + 1
+    } else if p + 1 == to && to < text.len() && text.byte(to) == '{' {
+        st.mode = HtmlMode.TagOpen
+        st.tag = ""
+        st.meta_refresh = false
+        p + 1
+    } else {
+        p + 1
+    }
+}
+
+priv fn feed_comment(text: str, from: u64, to: u64, mut st: HtmlState) -> u64 {
+    let p: u64 = from
+    if p + 2 < to && text.byte(p) == '-' && text.byte(p + 1) == '-' && text.byte(p + 2) == '>' {
+        st.mode = HtmlMode.Text
+        return p + 3
+    }
+    p + 1
+}
+
+priv fn feed_rawtext(text: str, from: u64, to: u64, mut st: HtmlState) -> u64 fails { TemplateError } {
+    let p: u64 = from
+    if text.byte(p) == '<'
+        && p + 3 < to
+        && text.byte(p + 1) == '!'
+        && text.byte(p + 2) == '-'
+        && text.byte(p + 3) == '-'
+        && std.text.eq_ignore_ascii_case(st.tag, "script")
+    {
+        fail TemplateError {
+            at: p,
+            message: "`<!--` inside `<script>` is not supported",
+        }
+    }
+    if text.byte(p) == '<' && p + 1 < to && text.byte(p + 1) == '/' {
+        let name_start: u64 = p + 2
+        let q: u64 = name_start
+        while q < to && q - name_start < st.tag.len() {
+            q += 1
+        }
+        let matched: bool = if q - name_start == st.tag.len() && st.tag.len() > 0 {
+            let ok: bool = for k in 0..st.tag.len() {
+                if std.text.ascii_lower(text.byte(name_start + k)) != st.tag.byte(k) {
+                    break false
+                }
+            } else { true }
+            if ok {
+                q == to
+                    || std.text.is_ascii_space(text.byte(q))
+                    || text.byte(q) == '>'
+                    || text.byte(q) == '/'
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+        if matched {
+            st.mode = HtmlMode.EndTag
+            st.tag = ""
+            st.attr = ""
+            st.phase = AttrPhase.Between
+            st.quote = 0
+            st.value_start = 0
+            st.meta_refresh = false
+            return name_start
+        }
+    }
+    p + 1
+}
+
+priv fn feed_tag_open(text: str, from: u64, to: u64, mut st: HtmlState) -> u64 {
+    let p: u64 = from
+    let c: u8 = text.byte(p)
+    if std.text.is_ascii_space(c) {
+        st.mode = HtmlMode.TagAttrs
+        st.phase = AttrPhase.Between
+        st.attr = ""
+        return p + 1
+    }
+    if c == '>' {
+        close_tag(mut st)
+        return p + 1
+    }
+    if c == '/' {
+        st.mode = HtmlMode.TagAttrs
+        st.phase = AttrPhase.Between
+        st.attr = ""
+        return p + 1
+    }
+    push_lower_at(mut st.tag, text, p)
+}
+
+priv fn feed_attr_between(text: str, from: u64, to: u64, mut st: HtmlState) -> u64 {
+    let p: u64 = from
+    let c: u8 = text.byte(p)
+    if std.text.is_ascii_space(c) {
+        return p + 1
+    }
+    if c == '>' {
+        close_tag(mut st)
+        return p + 1
+    }
+    if c == '/' {
+        return p + 1
+    }
+    st.attr = ""
+    let next: u64 = push_lower_at(mut st.attr, text, p)
+    st.phase = AttrPhase.Name
+    next
+}
+
+priv fn feed_attr_name(text: str, from: u64, to: u64, mut st: HtmlState) -> u64 {
+    let p: u64 = from
+    let c: u8 = text.byte(p)
+    if std.text.is_ascii_space(c) {
+        st.phase = AttrPhase.AfterName
+        return p + 1
+    }
+    if c == '=' {
+        st.phase = AttrPhase.AfterEq
+        return p + 1
+    }
+    if c == '>' {
+        close_tag(mut st)
+        return p + 1
+    }
+    if c == '/' {
+        st.phase = AttrPhase.Between
+        st.attr = ""
+        return p + 1
+    }
+    push_lower_at(mut st.attr, text, p)
+}
+
+priv fn feed_attr_after_name(text: str, from: u64, to: u64, mut st: HtmlState) -> u64 {
+    let p: u64 = from
+    let c: u8 = text.byte(p)
+    if std.text.is_ascii_space(c) {
+        return p + 1
+    }
+    if c == '=' {
+        st.phase = AttrPhase.AfterEq
+        return p + 1
+    }
+    if c == '>' {
+        close_tag(mut st)
+        return p + 1
+    }
+    if c == '/' {
+        st.phase = AttrPhase.Between
+        st.attr = ""
+        return p + 1
+    }
+    st.attr = ""
+    let next: u64 = push_lower_at(mut st.attr, text, p)
+    st.phase = AttrPhase.Name
+    next
+}
+
+priv fn feed_attr_after_eq(text: str, from: u64, to: u64, mut st: HtmlState) -> u64 {
+    let p: u64 = from
+    let c: u8 = text.byte(p)
+    if std.text.is_ascii_space(c) {
+        return p + 1
+    }
+    if c == '"' || c == '\'' {
+        st.quote = c
+        st.phase = AttrPhase.Quoted
+        st.value_start = p + 1
+        return p + 1
+    }
+    if c == '>' {
+        close_tag(mut st)
+        return p + 1
+    }
+    st.value_start = p
+    st.phase = AttrPhase.Unquoted
+    p + 1
+}
+
+priv fn feed_attr_quoted(text: str, from: u64, to: u64, mut st: HtmlState) -> u64 {
+    let p: u64 = from
+    let _ = to
+    if text.byte(p) == st.quote {
+        record_attr_value(text, p, mut st)
+        st.quote = 0
+        st.phase = AttrPhase.Between
+        st.attr = ""
+        st.value_start = 0
+        return p + 1
+    }
+    p + 1
+}
+
+priv fn feed_attr_unquoted(text: str, from: u64, to: u64, mut st: HtmlState) -> u64 {
+    let p: u64 = from
+    let c: u8 = text.byte(p)
+    if std.text.is_ascii_space(c) {
+        record_attr_value(text, p, mut st)
+        st.phase = AttrPhase.Between
+        st.attr = ""
+        st.value_start = 0
+        return p + 1
+    }
+    if c == '>' {
+        record_attr_value(text, p, mut st)
+        close_tag(mut st)
+        return p + 1
+    }
+    p + 1
+}
+
+priv fn feed_tag_attrs(text: str, from: u64, to: u64, mut st: HtmlState) -> u64 {
+    match st.phase {
+        AttrPhase.Between => feed_attr_between(text, from, to, mut st),
+        AttrPhase.Name => feed_attr_name(text, from, to, mut st),
+        AttrPhase.AfterName => feed_attr_after_name(text, from, to, mut st),
+        AttrPhase.AfterEq => feed_attr_after_eq(text, from, to, mut st),
+        AttrPhase.Quoted => feed_attr_quoted(text, from, to, mut st),
+        AttrPhase.Unquoted => feed_attr_unquoted(text, from, to, mut st),
+    }
+}
+
+priv fn feed_end_tag(text: str, from: u64, to: u64, mut st: HtmlState) -> u64 {
+    let p: u64 = from
+    let _ = to
+    if text.byte(p) == '>' {
+        st.mode = HtmlMode.Text
+        st.tag = ""
+        st.attr = ""
+        st.phase = AttrPhase.Between
+        st.quote = 0
+        st.value_start = 0
+        st.meta_refresh = false
+    }
+    p + 1
+}
+
+priv fn feed_decl(text: str, from: u64, to: u64, mut st: HtmlState) -> u64 {
+    let p: u64 = from
+    let _ = to
+    if text.byte(p) == '>' {
+        st.mode = HtmlMode.Text
+    }
+    p + 1
+}
+
+priv fn feed_html(text: str, from: u64, to: u64, mut st: HtmlState) fails { TemplateError } {
+    let p: u64 = from
+    while p < to {
+        p = match st.mode {
+            HtmlMode.Text => feed_text(text, p, to, mut st),
+            HtmlMode.Comment => feed_comment(text, p, to, mut st),
+            HtmlMode.RawText => feed_rawtext(text, p, to, mut st)?,
+            HtmlMode.TagOpen => feed_tag_open(text, p, to, mut st),
+            HtmlMode.TagAttrs => feed_tag_attrs(text, p, to, mut st),
+            HtmlMode.EndTag => feed_end_tag(text, p, to, mut st),
+            HtmlMode.Decl => feed_decl(text, p, to, mut st),
+        }
+    }
+}
+
+priv fn same_state(a: HtmlState, b: HtmlState) -> bool {
+    a.mode == b.mode
+        && a.tag == b.tag
+        && a.attr == b.attr
+        && a.phase == b.phase
+        && a.quote == b.quote
+        && a.value_start == b.value_start
+        && a.meta_refresh == b.meta_refresh
+}
+
+priv fn attr_forbidden(name: str) -> bool {
+    if name.len() >= 2 && name.byte(0) == 'o' && name.byte(1) == 'n' { return true }
+    name == "style"
+        || name == "srcdoc"
+        || name == "srcset"
+        || name == "imagesrcset"
+        || name == "ping"
+}
+
+priv fn attr_url_name(name: str) -> bool {
+    name == "href"
+        || name == "xlink:href"
+        || name == "src"
+        || name == "action"
+        || name == "formaction"
+        || name == "poster"
+        || name == "cite"
+        || name == "data"
+}
+
+/// A mixed URL value is safe only when its static prefix already pins a relative path/hash/query
+/// or an allowed scheme, so a hole cannot become the scheme or part of one.
+priv fn mixed_url_prefix_allowed(prefix: str) -> bool {
+    let trimmed: view str = std.text.trim_start_view(prefix)
+    let n: u64 = trimmed.len()
+    if n == 0 { return false }
+    let first: u8 = trimmed.byte(0)
+    if first == '/' || first == '#' || first == '?' { return true }
+    let i: u64 = 0
+    while i < n {
+        let c: u8 = trimmed.byte(i)
+        if c == ':' {
+            if i == 0 { return false }
+            let scheme: view str = trimmed[0..i]
+            return std.text.eq_ignore_ascii_case(scheme, "http")
+                || std.text.eq_ignore_ascii_case(scheme, "https")
+                || std.text.eq_ignore_ascii_case(scheme, "mailto")
+        }
+        if c == '/' || c == '?' || c == '#' { return false }
+        let alpha: bool = std.text.is_ascii_alpha(c)
+        let digit: bool = std.text.is_ascii_digit(c)
+        let other: bool = c == '+' || c == '-' || c == '.'
+        if i == 0 && !alpha { return false }
+        if !(alpha || digit || other) { return false }
+        i += 1
+    }
+    false
+}
+
+priv fn contains_ascii_ci_range(s: str, from: u64, to: u64, needle: str) -> bool {
+    let m: u64 = needle.len()
+    if m == 0 || from > to || to > s.len() || to - from < m { return false }
+    let i: u64 = from
+    while i + m <= to {
+        let ok: bool = for k in 0..m {
+            if std.text.ascii_lower(s.byte(i + k)) != needle.byte(k) { break false }
+        } else { true }
+        if ok { return true }
+        i += 1
+    }
+    false
+}
+
+/// Looks past the current quoted attribute value for `http-equiv` and `refresh` in the rest of
+/// the same tag, catching `<meta content="{x}" http-equiv="refresh">` written in either order.
+priv fn tag_rest_has_meta_refresh(source: str, from: u64, quote: u8) -> bool {
+    let n: u64 = source.len()
+    let i: u64 = from
+    while i < n && source.byte(i) != quote {
+        i += 1
+    }
+    if i < n { i += 1 }
+    let start: u64 = i
+    let end: u64 = i
+    let active_quote: u8 = 0
+    while end < n {
+        let c: u8 = source.byte(end)
+        if active_quote != 0 {
+            if c == active_quote { active_quote = 0 }
+        } else if c == '"' || c == '\'' {
+            active_quote = c
+        } else if c == '>' {
+            break
+        }
+        end += 1
+    }
+    contains_ascii_ci_range(source, start, end, "http-equiv")
+        && contains_ascii_ci_range(source, start, end, "refresh")
+}
+
+priv fn meta_content_refused(source: str, at: u64, end: u64, st: HtmlState) -> bool {
+    if st.meta_refresh { return true }
+    if contains_ascii_ci_range(source, st.value_start, at, "url=") { return true }
+    tag_rest_has_meta_refresh(source, end, st.quote)
+}
+
+priv fn hole_context(source: str, at: u64, end: u64, st: HtmlState) -> HoleContext fails { TemplateError } {
+    match st.mode {
+        HtmlMode.Text => HoleContext.Text,
+        HtmlMode.TagAttrs => {
+            if st.phase is AttrPhase.Quoted {
+                if attr_forbidden(st.attr) {
+                    fail TemplateError { at, message: "hole in unsafe attribute `${st.attr}`" }
+                }
+                if attr_url_name(st.attr) {
+                    if at == st.value_start && end < source.len() && source.byte(end) == st.quote {
+                        HoleContext.AttrUrl
+                    } else {
+                        let prefix: view str = source[st.value_start..at]
+                        if !mixed_url_prefix_allowed(prefix) {
+                            fail TemplateError {
+                                at,
+                                message: "mixed URL attribute `${st.attr}` needs a safe static prefix before `{...}`",
+                            }
+                        }
+                        HoleContext.AttrUrlPart
+                    }
+                } else {
+                    if st.tag == "meta"
+                        && st.attr == "content"
+                        && meta_content_refused(source, at, end, st)
+                    {
+                        fail TemplateError {
+                            at,
+                            message: "hole in meta refresh `content` is not allowed",
+                        }
+                    }
+                    HoleContext.AttrText
+                }
+            } else {
+                fail TemplateError { at, message: "hole outside a quoted attribute value" }
+            }
+        }
+        HtmlMode.Comment => fail TemplateError { at, message: "hole inside an HTML comment" },
+        HtmlMode.RawText => fail TemplateError { at, message: "hole inside `<script>` or `<style>`" },
+        HtmlMode.TagOpen => fail TemplateError { at, message: "hole in a tag name" },
+        HtmlMode.EndTag => fail TemplateError { at, message: "hole in a closing tag" },
+        HtmlMode.Decl => fail TemplateError { at, message: "hole in an HTML declaration" },
+    }
+}
+
+priv fn check_block_context(st: HtmlState, at: u64, label: str) fails { TemplateError } {
+    match st.mode {
+        HtmlMode.Text | HtmlMode.TagAttrs => (),
+        HtmlMode.Comment => fail TemplateError { at, message: "`${label}` inside an HTML comment" },
+        HtmlMode.RawText => fail TemplateError { at, message: "`${label}` inside `<script>` or `<style>`" },
+        HtmlMode.TagOpen => fail TemplateError { at, message: "`${label}` in a tag name" },
+        HtmlMode.EndTag => fail TemplateError { at, message: "`${label}` in a closing tag" },
+        HtmlMode.Decl => fail TemplateError { at, message: "`${label}` in an HTML declaration" },
+    }
+}
+
+priv fn annotate_nodes(source: str, move nodes: Vec<RawNode>, mut st: HtmlState) -> Vec<TemplateNode> fails { TemplateError } {
+    let out: Vec<TemplateNode> = Vec.with_capacity(nodes.len())
+    for node in move nodes {
+        match move node {
+            RawNode.Text { raw_start, raw_end, text } => {
+                feed_html(source, raw_start, raw_end, mut st)?
+                out.push(TemplateNode.Text { text })
+            }
+            RawNode.Hole { path, at, end } => {
+                let ctx: HoleContext = hole_context(source, at, end, st)?
+                out.push(TemplateNode.Hole { path, ctx, at })
+            }
+            RawNode.Each { path, binder, body, at } => {
+                check_block_context(st, at, "#each")?
+                let body_st: HtmlState = st.clone()
+                let body_nodes: Vec<TemplateNode> = annotate_nodes(source, move body, mut body_st)?
+                if !same_state(st, body_st) {
+                    fail TemplateError { at, message: "`{#each ...}` changes the HTML context" }
+                }
+                out.push(TemplateNode.Each { path, binder, body: body_nodes, at })
+            }
+            RawNode.If { path, negated, then_body, else_body, at } => {
+                check_block_context(st, at, "#if")?
+                let then_st: HtmlState = st.clone()
+                let then_nodes: Vec<TemplateNode> = annotate_nodes(source, move then_body, mut then_st)?
+                if !same_state(st, then_st) {
+                    fail TemplateError { at, message: "`{#if ...}` branch changes the HTML context" }
+                }
+                let else_st: HtmlState = st.clone()
+                let else_nodes: Vec<TemplateNode> = annotate_nodes(source, move else_body, mut else_st)?
+                if !same_state(st, else_st) {
+                    fail TemplateError { at, message: "`{#if ...}` branch changes the HTML context" }
+                }
+                out.push(TemplateNode.If { path, negated, then_body: then_nodes, else_body: else_nodes, at })
+            }
+        }
+    }
+    out
+}

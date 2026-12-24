@@ -1,0 +1,9 @@
+// expect: template at byte
+// expect: unknown template field or loop binder `missing`
+namespace blood_ui
+
+@derive(blood_ui.Template)
+@blood_ui.html("<p>{missing}</p>")
+priv struct UnknownField {
+    priv name: str
+}
