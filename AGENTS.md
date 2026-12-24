@@ -15,6 +15,8 @@ Personal site for Martin Miglio. Single app, not a monorepo. Static site on Clou
 - CI deploy credentials → `stacks/github.ts`
 - Deploy/CI behavior → `.github/workflows/`
 - Content data → `content/site.json`
+- Blood toolchain pin → `.blood-version`
+- Blood markup/worker toolchain, generated artifacts, and ABI → `blood-ui/README.md`, `blood-worker/README.md`
 
 ## Opinions
 

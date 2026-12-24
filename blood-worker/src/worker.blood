@@ -1,0 +1,363 @@
+/// Blood-owned routing, Range parsing and response plan for `/og-video.mp4`.
+///
+/// The Cloudflare Worker shim (`src/blood-worker/shim.ts`) only performs platform
+/// I/O: it marshals the request method/path/Range header across the wasm ABI,
+/// fetches the asset, slices the body and builds the `Response`. All routing,
+/// method checks, Range parsing, status and header decisions live here.
+///
+/// `path` is the URL pathname (the shim strips any query string). Matching is
+/// exact byte equality, so `/og-video.mp4/` and `/og-video.mp4?v1` do not match.
+namespace blood_worker
+
+priv const OG_VIDEO_PATH: [u8; 13] = b"/og-video.mp4"
+
+priv const KIND_DELEGATE: u8 = 0
+priv const KIND_NEED_ASSET: u8 = 1
+priv const KIND_FULL: u8 = 2
+priv const KIND_PARTIAL: u8 = 3
+priv const KIND_UNSATISFIABLE: u8 = 4
+priv const KIND_METHOD_NOT_ALLOWED: u8 = 5
+
+priv const STATUS_OK: u16 = 200
+priv const STATUS_PARTIAL: u16 = 206
+priv const STATUS_UNSATISFIABLE: u16 = 416
+priv const STATUS_METHOD_NOT_ALLOWED: u16 = 405
+
+priv const PLAN_HEADER_BYTES: u64 = 32
+priv const PARTIAL_PREFIX_BYTES: u64 = 6
+priv const UNSATISFIABLE_PREFIX_BYTES: u64 = 8
+
+@derive(Copy)
+priv enum ParsedRange {
+    Ignore
+    Unsatisfiable
+    Partial { start: u64, end: u64 }
+}
+
+@derive(Copy)
+priv enum Body {
+    Empty
+    Full { size: u64 }
+    Partial { start: u64, end: u64, size: u64 }
+    Unsatisfiable { size: u64 }
+}
+
+@derive(Copy)
+priv struct Plan {
+    priv kind: u8
+    priv send_body: bool
+    priv status: u16
+    priv body: Body
+}
+
+priv fn Plan.delegate() -> Plan {
+    Plan { kind: KIND_DELEGATE, send_body: false, status: 0, body: Body.Empty }
+}
+
+priv fn Plan.need_asset() -> Plan {
+    Plan { kind: KIND_NEED_ASSET, send_body: false, status: 0, body: Body.Empty }
+}
+
+priv fn Plan.method_not_allowed() -> Plan {
+    Plan {
+        kind: KIND_METHOD_NOT_ALLOWED,
+        send_body: true,
+        status: STATUS_METHOD_NOT_ALLOWED,
+        body: Body.Empty,
+    }
+}
+
+priv fn Plan.full(send_body: bool, size: u64) -> Plan {
+    Plan {
+        kind: KIND_FULL,
+        send_body,
+        status: STATUS_OK,
+        body: Body.Full { size },
+    }
+}
+
+priv fn Plan.partial(send_body: bool, start: u64, end: u64, size: u64) -> Plan {
+    Plan {
+        kind: KIND_PARTIAL,
+        send_body,
+        status: STATUS_PARTIAL,
+        body: Body.Partial { start, end, size },
+    }
+}
+
+priv fn Plan.unsatisfiable(size: u64) -> Plan {
+    Plan {
+        kind: KIND_UNSATISFIABLE,
+        send_body: false,
+        status: STATUS_UNSATISFIABLE,
+        body: Body.Unsatisfiable { size },
+    }
+}
+
+priv fn is_digit(c: u8) -> bool {
+    c >= '0' && c <= '9'
+}
+
+/// Zero-copy trim over `[u8]` matching `std.text.trim` (ASCII space, tab, LF,
+/// FF, CR). Vertical tab and non-ASCII whitespace are intentionally not trimmed.
+priv fn trim_range(header: [u8]) -> [u8] from { header } {
+    let start: u64 = 0
+    while start < header.len() && std.text.is_ascii_space(header[start]) {
+        start += 1
+    }
+    let end: u64 = header.len()
+    while end > start && std.text.is_ascii_space(header[end - 1]) {
+        end -= 1
+    }
+    header[start..end]
+}
+
+/// Parses decimal digits in `s[from..to]`, saturating at `u64.MAX` on overflow
+/// instead of trapping. Callers only pass validated digit runs.
+priv fn parse_decimal_saturating(s: [u8], from: u64, to: u64) -> u64 {
+    let value: u64 = 0
+    let max: u64 = std.u64.MAX
+    let i: u64 = from
+    while i < to {
+        let d: u64 = (s[i] - '0').to_u64()
+        if value > (max - d) / 10 {
+            return max
+        }
+        value = value * 10 + d
+        i += 1
+    }
+    value
+}
+
+/// Parses a single `Range` header against the asset size under the ASCII
+/// whitespace contract:
+/// - malformed, multi-range or `bytes=-` → ignore (serve 200 full body)
+/// - valid but outside the file / zero-length suffix / zero-size file → 416
+/// - closed, open-ended and suffix ranges → partial 206 slice
+priv fn parse_range(header: [u8], size: u64) -> ParsedRange {
+    let trimmed: [u8] = trim_range(header)
+    if trimmed.len() < 6 {
+        return ParsedRange.Ignore
+    }
+    if !std.bytes.eq_ignore_ascii_case(trimmed, 0, 5, "bytes") || trimmed[5] != '=' {
+        return ParsedRange.Ignore
+    }
+    let spec: [u8] = trimmed[6..trimmed.len()]
+    parse_range_spec(spec, size)
+}
+
+priv fn parse_range_spec(spec: [u8], size: u64) -> ParsedRange {
+    let spec_len: u64 = spec.len()
+    let dash: u64 = spec_len
+    let i: u64 = 0
+    while i < spec_len {
+        let c: u8 = spec[i]
+        if c == '-' {
+            if dash != spec_len {
+                return ParsedRange.Ignore
+            }
+            dash = i
+        } else if !is_digit(c) {
+            return ParsedRange.Ignore
+        }
+        i += 1
+    }
+    if dash == spec_len {
+        return ParsedRange.Ignore
+    }
+
+    let raw_start_empty: bool = dash == 0
+    let raw_end_empty: bool = dash + 1 == spec_len
+    if raw_start_empty && raw_end_empty {
+        return ParsedRange.Ignore
+    }
+    if size == 0 {
+        return ParsedRange.Unsatisfiable
+    }
+    if raw_start_empty {
+        return parse_range_suffix(spec, dash, size)
+    }
+    parse_range_bounds(spec, dash, raw_end_empty, size)
+}
+
+priv fn parse_range_suffix(spec: [u8], dash: u64, size: u64) -> ParsedRange {
+    let suffix: u64 = parse_decimal_saturating(spec, dash + 1, spec.len())
+    if suffix == 0 {
+        return ParsedRange.Unsatisfiable
+    }
+    let start: u64 = if suffix >= size { 0 } else { size - suffix }
+    ParsedRange.Partial { start, end: size - 1 }
+}
+
+priv fn parse_range_bounds(spec: [u8], dash: u64, raw_end_empty: bool, size: u64) -> ParsedRange {
+    let start: u64 = parse_decimal_saturating(spec, 0, dash)
+    let end: u64 = if raw_end_empty {
+        size - 1
+    } else {
+        let raw_end: u64 = parse_decimal_saturating(spec, dash + 1, spec.len())
+        if raw_end < size - 1 { raw_end } else { size - 1 }
+    }
+    if start >= size || start > end {
+        return ParsedRange.Unsatisfiable
+    }
+    ParsedRange.Partial { start, end }
+}
+
+priv fn content_range_len(body: Body) -> u64 {
+    match body {
+        Body.Empty => 0,
+        Body.Full { .. } => 0,
+        Body.Partial { start, end, size } => {
+            PARTIAL_PREFIX_BYTES
+                + std.text.decimal_len(start)
+                + 1
+                + std.text.decimal_len(end)
+                + 1
+                + std.text.decimal_len(size)
+        }
+        Body.Unsatisfiable { size } => UNSATISFIABLE_PREFIX_BYTES + std.text.decimal_len(size),
+    }
+}
+
+priv fn plan_bounds(body: Body) -> (u64, u64, u64) {
+    match body {
+        Body.Empty => (0, 0, 0),
+        Body.Full { size } => (0, 0, size),
+        Body.Partial { start, end, .. } => (start, end, end - start + 1),
+        Body.Unsatisfiable { .. } => (0, 0, 0),
+    }
+}
+
+priv fn write_prefix(mut out: [u8], at: u64, prefix: [u8]) -> u64 {
+    let n: u64 = prefix.len()
+    let _ = std.slice.copy_bytes(mut out[at..at + n], prefix)
+    at + n
+}
+
+priv fn write_partial_range(mut out: [u8], at: u64, start: u64, end: u64, size: u64) -> u64 {
+    let pos: u64 = write_prefix(mut out, at, b"bytes ")
+    pos = std.text.write_decimal(mut out, pos, start)
+    out[pos] = '-'
+    pos += 1
+    pos = std.text.write_decimal(mut out, pos, end)
+    out[pos] = '/'
+    pos += 1
+    std.text.write_decimal(mut out, pos, size)
+}
+
+priv fn write_unsatisfiable_range(mut out: [u8], at: u64, size: u64) -> u64 {
+    let pos: u64 = write_prefix(mut out, at, b"bytes */")
+    std.text.write_decimal(mut out, pos, size)
+}
+
+priv fn write_content_range(mut out: [u8], body: Body) {
+    match body {
+        Body.Partial { start, end, size } => {
+            let _ = write_partial_range(mut out, PLAN_HEADER_BYTES, start, end, size)
+        }
+        Body.Unsatisfiable { size } => {
+            let _ = write_unsatisfiable_range(mut out, PLAN_HEADER_BYTES, size)
+        }
+        Body.Empty | Body.Full { .. } => (),
+    }
+}
+
+/// Writes the little-endian response plan into `out`.
+///
+/// Layout:
+///   0: kind u8
+///   1: send_body u8
+///   2..4: status u16 LE
+///   4..12: start u64 LE
+///   12..20: end u64 LE (inclusive)
+///   20..28: content_length u64 LE
+///   28..32: content_range_len u32 LE
+///   32..: content_range UTF-8 bytes
+///
+/// Returns the number of bytes written, or `0` when `out` is too small.
+/// For `KIND_METHOD_NOT_ALLOWED` the plan has `send_body=1` and
+/// `content_length=0`: the shim returns a fixed `Method Not Allowed` body and
+/// the runtime derives its length.
+priv fn write_plan(mut out: [u8], plan: Plan) -> u32 {
+    let cr_len: u64 = content_range_len(plan.body)
+    let total: u64 = PLAN_HEADER_BYTES + cr_len
+    if total > out.len() {
+        return 0
+    }
+    out[0] = plan.kind
+    out[1] = if plan.send_body { 1 } else { 0 }
+    std.bytes.store_u16_le_slice(mut out, 2, plan.status)
+    let (start, end, content_length) = plan_bounds(plan.body)
+    std.bytes.store_u64_le_slice(mut out, 4, start)
+    std.bytes.store_u64_le_slice(mut out, 12, end)
+    std.bytes.store_u64_le_slice(mut out, 20, content_length)
+    std.bytes.store_u32_le_slice(mut out, 28, cr_len.to_u32())
+    write_content_range(mut out, plan.body)
+    total.to_u32()
+}
+
+@export("worker_plan")
+pub fn worker_plan(
+    method: [u8],
+    path: [u8],
+    range_present: u32,
+    range: [u8],
+    asset_ok: u32,
+    asset_size: u64,
+    mut out: [u8],
+) -> u32 {
+    plan_response(method, path, range_present, range, asset_ok, asset_size, mut out)
+}
+
+/// Plain Blood entry point behind the `worker_plan` export (also callable from
+/// Blood tests; `@export` roots cannot be called from Blood code).
+///
+/// `asset_ok` is a 0/1 flag; `asset_size` is the asset byte length when
+/// `asset_ok` is 1. All inputs are read directly as bytes with no allocation.
+pub fn plan_response(
+    method: [u8],
+    path: [u8],
+    range_present: u32,
+    range: [u8],
+    asset_ok: u32,
+    asset_size: u64,
+    mut out: [u8],
+) -> u32 {
+    write_plan(
+        mut out,
+        decide_plan(method, path, range_present, range, asset_ok, asset_size),
+    )
+}
+
+priv fn decide_plan(
+    method: [u8],
+    path: [u8],
+    range_present: u32,
+    range: [u8],
+    asset_ok: u32,
+    asset_size: u64,
+) -> Plan {
+    if !std.bytes.eq(path, OG_VIDEO_PATH) {
+        return Plan.delegate()
+    }
+    let is_get: bool = std.bytes.eq(method, b"GET")
+    if !is_get && !std.bytes.eq(method, b"HEAD") {
+        return Plan.method_not_allowed()
+    }
+    if asset_ok == 0 {
+        return Plan.need_asset()
+    }
+    let send_body: bool = is_get
+    if range_present == 0 {
+        return Plan.full(send_body, asset_size)
+    }
+    plan_with_range(send_body, range, asset_size)
+}
+
+priv fn plan_with_range(send_body: bool, range: [u8], asset_size: u64) -> Plan {
+    match parse_range(range, asset_size) {
+        ParsedRange.Ignore => Plan.full(send_body, asset_size),
+        ParsedRange.Unsatisfiable => Plan.unsatisfiable(asset_size),
+        ParsedRange.Partial { start, end } => Plan.partial(send_body, start, end, asset_size),
+    }
+}

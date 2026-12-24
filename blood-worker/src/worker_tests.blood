@@ -1,0 +1,363 @@
+namespace blood_worker
+
+priv struct PlanView {
+    priv len: u32
+    priv kind: u8
+    priv send_body: u8
+    priv status: u16
+    priv start: u64
+    priv end: u64
+    priv content_length: u64
+    priv content_range: str
+}
+
+priv fn run_plan(
+    method: str,
+    path: str,
+    range_present: u32,
+    range: str,
+    asset_ok: u32,
+    asset_size: u64,
+) -> PlanView needs { std.test.Asserts } {
+    let out: [u8; 256] = [0; 256]
+    let n: u32 = plan_response(
+        method,
+        path,
+        range_present,
+        range,
+        asset_ok,
+        asset_size,
+        mut out,
+    )
+    if n == 0 {
+        return PlanView {
+            len: 0,
+            kind: 0,
+            send_body: 0,
+            status: 0,
+            start: 0,
+            end: 0,
+            content_length: 0,
+            content_range: "",
+        }
+    }
+    let nu: u64 = n.to_u64()
+    let cr_len: u64 = std.bytes.load_u32_le(out, 28).to_u64()
+    std.test.assert_eq("plan length matches content_range length", nu, 32 + cr_len)
+    let cr: str = std.text.from_utf8_slice(out[32..nu]) ?? ""
+    PlanView {
+        len: n,
+        kind: out[0],
+        send_body: out[1],
+        status: std.bytes.load_u16_le(out, 2),
+        start: std.bytes.load_u64_le(out, 4),
+        end: std.bytes.load_u64_le(out, 12),
+        content_length: std.bytes.load_u64_le(out, 20),
+        content_range: cr,
+    }
+}
+
+priv fn assert_partial(
+    method: str,
+    range: str,
+    size: u64,
+    start: u64,
+    end: u64,
+    send_body: u8,
+    content_range: str,
+) needs { std.test.Asserts } {
+    let label: str = "partial ${method} ${range} size ${size}"
+    let p: PlanView = run_plan(method, "/og-video.mp4", 1, range, 1, size)
+    std.test.assert_msg(p.len > 0, "${label}: non-empty plan")
+    std.test.assert_eq("${label}: kind", p.kind, KIND_PARTIAL)
+    std.test.assert_eq("${label}: status", p.status, STATUS_PARTIAL)
+    std.test.assert_eq("${label}: send_body", p.send_body, send_body)
+    std.test.assert_eq("${label}: start", p.start, start)
+    std.test.assert_eq("${label}: end", p.end, end)
+    std.test.assert_eq("${label}: content_length", p.content_length, end - start + 1)
+    std.test.assert_eq_str("${label}: content_range", p.content_range, content_range)
+}
+
+priv fn assert_unsatisfiable(
+    method: str,
+    range: str,
+    size: u64,
+    content_range: str,
+) needs { std.test.Asserts } {
+    let label: str = "unsatisfiable ${method} ${range} size ${size}"
+    let p: PlanView = run_plan(method, "/og-video.mp4", 1, range, 1, size)
+    std.test.assert_msg(p.len > 0, "${label}: non-empty plan")
+    std.test.assert_eq("${label}: kind", p.kind, KIND_UNSATISFIABLE)
+    std.test.assert_eq("${label}: status", p.status, STATUS_UNSATISFIABLE)
+    std.test.assert_eq("${label}: send_body", p.send_body, 0)
+    std.test.assert_eq("${label}: start", p.start, 0)
+    std.test.assert_eq("${label}: end", p.end, 0)
+    std.test.assert_eq("${label}: content_length", p.content_length, 0)
+    std.test.assert_eq_str("${label}: content_range", p.content_range, content_range)
+}
+
+priv fn assert_full(
+    method: str,
+    range_present: u32,
+    range: str,
+    size: u64,
+    send_body: u8,
+) needs { std.test.Asserts } {
+    let label: str = "full ${method} present=${range_present} ${range} size ${size}"
+    let p: PlanView = run_plan(method, "/og-video.mp4", range_present, range, 1, size)
+    std.test.assert_msg(p.len > 0, "${label}: non-empty plan")
+    std.test.assert_eq("${label}: kind", p.kind, KIND_FULL)
+    std.test.assert_eq("${label}: status", p.status, STATUS_OK)
+    std.test.assert_eq("${label}: send_body", p.send_body, send_body)
+    std.test.assert_eq("${label}: start", p.start, 0)
+    std.test.assert_eq("${label}: end", p.end, 0)
+    std.test.assert_eq("${label}: content_length", p.content_length, size)
+    std.test.assert_eq_str("${label}: content_range", p.content_range, "")
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn plan_with_budget(
+    method: str,
+    path: str,
+    range_present: u32,
+    range: str,
+    asset_ok: u32,
+    asset_size: u64,
+) -> u32 {
+    let out: [u8; 256] = [0; 256]
+    plan_response(method, path, range_present, range, asset_ok, asset_size, mut out)
+}
+
+test "delegates any path that is not the exact og video path" {
+    for path in ["/about", "/og-video.mp4/", "/og-video.mp4?v1", ""] {
+        let label: str = "delegate `${path}`"
+        let p: PlanView = run_plan("GET", path, 0, "", 0, 0)
+        std.test.assert_eq("${label}: len", p.len, 32)
+        std.test.assert_eq("${label}: kind", p.kind, KIND_DELEGATE)
+        std.test.assert_eq("${label}: send_body", p.send_body, 0)
+        std.test.assert_eq("${label}: status", p.status, 0)
+        std.test.assert_eq("${label}: content_length", p.content_length, 0)
+        std.test.assert_eq_str("${label}: content_range", p.content_range, "")
+    }
+
+    let post: PlanView = run_plan("POST", "/og-video.mp4?v1", 1, "bytes=0-1", 1, 10)
+    std.test.assert_eq("POST to og video delegates", post.kind, KIND_DELEGATE)
+
+    let out: [u8; 32] = [0; 32]
+    let n: u32 = plan_response("GET", b"\xff", 0, "", 0, 0, mut out)
+    std.test.assert_eq("invalid UTF-8 path delegates without decoding", n, 32)
+    std.test.assert_eq("invalid UTF-8 path plan kind", out[0], KIND_DELEGATE)
+}
+
+test "asks for the asset on GET and HEAD og requests before Range parsing" {
+    for method in ["GET", "HEAD"] {
+        let label: str = "need_asset ${method}"
+        let p: PlanView = run_plan(method, "/og-video.mp4", 1, "bytes=0-1", 0, 0)
+        std.test.assert_eq("${label}: len", p.len, 32)
+        std.test.assert_eq("${label}: kind", p.kind, KIND_NEED_ASSET)
+        std.test.assert_eq("${label}: send_body", p.send_body, 0)
+        std.test.assert_eq("${label}: status", p.status, 0)
+        std.test.assert_eq("${label}: content_length", p.content_length, 0)
+        std.test.assert_eq_str("${label}: content_range", p.content_range, "")
+    }
+}
+
+test "rejects methods other than GET and HEAD with 405" {
+    for method in ["POST", "PUT", "get", ""] {
+        let label: str = "method `${method}`"
+        let p: PlanView = run_plan(method, "/og-video.mp4", 0, "", 1, 10)
+        std.test.assert_eq("${label}: len", p.len, 32)
+        std.test.assert_eq("${label}: kind", p.kind, KIND_METHOD_NOT_ALLOWED)
+        std.test.assert_eq("${label}: status", p.status, STATUS_METHOD_NOT_ALLOWED)
+        std.test.assert_eq("${label}: send_body", p.send_body, 1)
+        std.test.assert_eq("${label}: content_length", p.content_length, 0)
+        std.test.assert_eq_str("${label}: content_range", p.content_range, "")
+    }
+
+    let out: [u8; 32] = [0; 32]
+    let n: u32 = plan_response(b"\xff", "/og-video.mp4", 0, "", 0, 0, mut out)
+    std.test.assert_eq("invalid UTF-8 method returns 405 plan", n, 32)
+    std.test.assert_eq("invalid UTF-8 method plan kind", out[0], KIND_METHOD_NOT_ALLOWED)
+    std.test.assert_eq(
+        "invalid UTF-8 method plan status",
+        std.bytes.load_u16_le(out, 2),
+        STATUS_METHOD_NOT_ALLOWED,
+    )
+}
+
+test "missing Range serves the full file with GET body and HEAD without" {
+    assert_full("GET", 0, "", 10, 1)
+    assert_full("HEAD", 0, "", 10, 0)
+    assert_full("GET", 0, "", 0, 1)
+    assert_full("HEAD", 0, "", 0, 0)
+}
+
+test "ignores a Range payload when range_present is zero" {
+    assert_full("GET", 0, "bytes=0-1", 10, 1)
+    assert_full("HEAD", 0, "bytes=0-1", 10, 0)
+}
+
+test "closed, open-ended and suffix ranges become 206 slices" {
+    assert_partial("GET", "bytes=0-9", 100, 0, 9, 1, "bytes 0-9/100")
+    assert_partial("GET", "bytes=90-", 100, 90, 99, 1, "bytes 90-99/100")
+    assert_partial("GET", "bytes=-10", 100, 90, 99, 1, "bytes 90-99/100")
+    assert_partial("GET", "bytes=0-0", 10, 0, 0, 1, "bytes 0-0/10")
+    assert_partial("GET", "bytes=000-001", 100, 0, 1, 1, "bytes 0-1/100")
+}
+
+test "serves a range covering the whole file as 206" {
+    assert_partial("GET", "bytes=0-9", 10, 0, 9, 1, "bytes 0-9/10")
+}
+
+test "clamps an end past the file size and suffix ranges to the whole file" {
+    assert_partial("GET", "bytes=90-300", 100, 90, 99, 1, "bytes 90-99/100")
+    assert_partial("GET", "bytes=-500", 10, 0, 9, 1, "bytes 0-9/10")
+    assert_partial("GET", "bytes=-10", 10, 0, 9, 1, "bytes 0-9/10")
+}
+
+test "HEAD range responses keep the slice size but send no body" {
+    assert_partial("HEAD", "bytes=2-5", 10, 2, 5, 0, "bytes 2-5/10")
+    assert_partial("HEAD", "bytes=0-", 10, 0, 9, 0, "bytes 0-9/10")
+    assert_partial("HEAD", "bytes=-3", 10, 7, 9, 0, "bytes 7-9/10")
+}
+
+test "reports unsatisfiable ranges with 416 and bytes */size" {
+    assert_unsatisfiable("GET", "bytes=100-", 100, "bytes */100")
+    assert_unsatisfiable("GET", "bytes=5-1", 100, "bytes */100")
+    assert_unsatisfiable("GET", "bytes=-0", 100, "bytes */100")
+    assert_unsatisfiable("HEAD", "bytes=50-", 10, "bytes */10")
+    assert_unsatisfiable("GET", "bytes=0-0", 0, "bytes */0")
+    assert_unsatisfiable("GET", "bytes=-5", 0, "bytes */0")
+}
+
+test "ignores malformed and multi-range headers" {
+    for range in [
+        "items=0-1",
+        "bytes=0-1,4-5",
+        "bytes=-",
+        "",
+        "bytes=1-2-3",
+        "bytes=+1-2",
+        "bytes=--",
+    ] {
+        assert_full("GET", 1, range, 100, 1)
+    }
+    assert_full("GET", 1, "bytes=-", 0, 1)
+    assert_full("GET", 1, "", 0, 1)
+    assert_full("HEAD", 1, "items=0-1", 100, 0)
+}
+
+test "accepts a case-insensitive bytes unit and trims ASCII whitespace" {
+    for range in [
+        "Bytes=0-1",
+        "BYTES=0-1",
+        "  bytes=0-1  ",
+        "\tbytes=0-1\r\n",
+        "\r\nbytes=0-1\t",
+        " \t\r\nbytes=0-1\n\t ",
+    ] {
+        assert_partial("GET", range, 100, 0, 1, 1, "bytes 0-1/100")
+    }
+}
+
+test "does not trim vertical tab around a Range header" {
+    assert_full("GET", 1, "\u{b}bytes=0-1", 100, 1)
+    assert_full("GET", 1, "bytes=0-1\u{b}", 100, 1)
+}
+
+test "decimal parsing saturates instead of trapping on overflow" {
+    assert_unsatisfiable("GET", "bytes=18446744073709551615-", 100, "bytes */100")
+    assert_unsatisfiable("GET", "bytes=18446744073709551616-", 100, "bytes */100")
+    assert_partial(
+        "GET",
+        "bytes=0-18446744073709551616",
+        100,
+        0,
+        99,
+        1,
+        "bytes 0-99/100",
+    )
+    assert_partial(
+        "GET",
+        "bytes=-18446744073709551616",
+        100,
+        0,
+        99,
+        1,
+        "bytes 0-99/100",
+    )
+}
+
+test "writes plans at exact output capacity" {
+    let full: [u8; 32] = [0; 32]
+    std.test.assert_eq(
+        "full plan fits exact capacity",
+        plan_response("GET", "/og-video.mp4", 0, "", 1, 10, mut full),
+        32,
+    )
+
+    let partial: [u8; 44] = [0; 44]
+    std.test.assert_eq(
+        "partial plan fits exact capacity",
+        plan_response("GET", "/og-video.mp4", 1, "bytes=0-9", 1, 10, mut partial),
+        44,
+    )
+
+    let unsatisfiable: [u8; 42] = [0; 42]
+    std.test.assert_eq(
+        "unsatisfiable plan fits exact capacity",
+        plan_response("GET", "/og-video.mp4", 1, "bytes=50-", 1, 10, mut unsatisfiable),
+        42,
+    )
+}
+
+test "returns zero when the output slice is too small for the plan" {
+    let full: [u8; 31] = [0; 31]
+    std.test.assert_eq(
+        "full plan rejects one-byte-short capacity",
+        plan_response("GET", "/og-video.mp4", 0, "", 1, 10, mut full),
+        0,
+    )
+
+    let partial: [u8; 43] = [0; 43]
+    std.test.assert_eq(
+        "partial plan rejects one-byte-short capacity",
+        plan_response("GET", "/og-video.mp4", 1, "bytes=0-9", 1, 10, mut partial),
+        0,
+    )
+
+    let unsatisfiable: [u8; 41] = [0; 41]
+    std.test.assert_eq(
+        "unsatisfiable plan rejects one-byte-short capacity",
+        plan_response("GET", "/og-video.mp4", 1, "bytes=50-", 1, 10, mut unsatisfiable),
+        0,
+    )
+}
+
+test "hot plan path allocates and copies nothing" {
+    std.test.assert_eq(
+        "delegate plan bytes",
+        plan_with_budget("GET", "/about", 0, "", 0, 0),
+        32,
+    )
+    std.test.assert_eq(
+        "full plan bytes",
+        plan_with_budget("GET", "/og-video.mp4", 0, "", 1, 10),
+        32,
+    )
+    std.test.assert_eq(
+        "partial plan bytes",
+        plan_with_budget("GET", "/og-video.mp4", 1, "bytes=0-3", 1, 10),
+        44,
+    )
+    std.test.assert_eq(
+        "unsatisfiable plan bytes",
+        plan_with_budget("GET", "/og-video.mp4", 1, "bytes=50-", 1, 10),
+        42,
+    )
+    std.test.assert_eq(
+        "method-not-allowed plan bytes",
+        plan_with_budget("POST", "/og-video.mp4", 0, "", 1, 10),
+        32,
+    )
+}

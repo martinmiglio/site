@@ -28,7 +28,7 @@ jobs:
 
       - uses: ./.github/actions/setup-blood
         with:
-          build: markup
+          build: markup,worker
 
       - uses: oven-sh/setup-bun@v2
         with:

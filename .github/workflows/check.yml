@@ -18,24 +18,26 @@ jobs:
 
       - uses: ./.github/actions/setup-blood
         with:
-          build: markup
+          build: markup,worker
 
-      - name: Test Blood markup package
+      - name: Test Blood packages
         env:
           BLOOD_CC: /usr/bin/clang-23
           BLOOD_RT_SCRUB: '1'
         run: |
           set -euo pipefail
           blood="$HOME/.blood/bin/blood"
-          db="$RUNNER_TEMP/blood-markup-test-db"
-          rm -rf "$db"
-          (
-            cd blood-ui/markup
-            "$blood" --db "$db" load .
-            "$blood" --db "$db" check .
-            "$blood" --db "$db" lint .
-            "$blood" --db "$db" test . --engine native
-          )
+          for pkg in blood-ui/markup blood-worker; do
+            db="$RUNNER_TEMP/blood-$(printf '%s' "$pkg" | tr '/' '-')-test-db"
+            rm -rf "$db"
+            (
+              cd "$pkg"
+              "$blood" --db "$db" load .
+              "$blood" --db "$db" check .
+              "$blood" --db "$db" lint .
+              "$blood" --db "$db" test . --engine native
+            )
+          done
           BLOOD="$blood" bash blood-ui/check-compile-fail.sh
 
       - uses: oven-sh/setup-bun@v2
