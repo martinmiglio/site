@@ -22,7 +22,7 @@ namespace blood_ui
     <meta property="og:image:type" content="image/png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    <meta property="og:image:alt" content="Martin Miglio, Product Engineer, beside seven green capsule columns">
+    <meta property="og:image:alt" content="Martin Miglio, Product Engineer, beside seven red capsule columns">
     <meta property="og:type" content="video.other">{#if !is_not_found}
     <meta property="og:url" content="{page_url}">{/if}
     <meta property="og:video" content="{video_url}">
@@ -35,7 +35,7 @@ namespace blood_ui
     <meta name="twitter:title" content="{og_title}">
     <meta name="twitter:description" content="{og_description}">
     <meta name="twitter:image" content="{image_url}">
-    <meta name="twitter:image:alt" content="Martin Miglio, Product Engineer, beside seven green capsule columns">{#if is_not_found}
+    <meta name="twitter:image:alt" content="Martin Miglio, Product Engineer, beside seven red capsule columns">{#if is_not_found}
     <meta name="robots" content="noindex">{/if}
     <link rel="icon" href="/favicon.ico?v1">
     <link rel="preconnect" href="https://analytics.martinmiglio.dev">{#if has_css}

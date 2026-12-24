@@ -9,7 +9,7 @@ import {
   CROP_WIDTH,
   CROP_X,
   GAP_SCALE,
-  GREEN,
+  ACCENT,
   INK,
   MUTED,
   STAGE_HEIGHT,
@@ -129,7 +129,7 @@ export default {
               fontSize: 48,
               lineHeight: 1.1,
               letterSpacing: -0.4,
-              color: GREEN,
+              color: ACCENT,
               marginTop: 22
             }}
           >
