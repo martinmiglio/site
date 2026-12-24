@@ -207,8 +207,10 @@ test "scanner supports single-quoted attributes and URL attributes" {
     }
     for idx in [5u64, 7, 9, 11, 13] {
         match nodes[idx] {
-            TemplateNode.Hole { ctx, .. } => assert ctx is HoleContext.AttrUrl,
-            _ => assert false,
+            TemplateNode.Hole { ctx, .. } => {
+                std.test.assert_msg(ctx is HoleContext.AttrUrl, "URL attribute hole at node ${idx}")
+            }
+            _ => std.test.fail_msg("expected URL attribute hole at node ${idx}"),
         }
     }
 }
