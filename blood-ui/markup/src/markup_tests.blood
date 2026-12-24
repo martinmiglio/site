@@ -143,13 +143,26 @@ test "render_document renders 404 metadata without shell, canonical, analytics o
 test "render_document blocks unsafe URL schemes in site data" {
     let out: [u8; 32768] = [0; 32768]
     for path in ["/", "/about", "/cv"] {
+        let label: str = "unsafe data on ${path}"
         let n: u32 = render_document(path, "", "", "https://example.test", UNSAFE_DATA, mut out)
-        assert n > 0
+        std.test.assert_msg(n > 0, "${label}: rendered")
         let html: str = std.text.from_utf8_slice(out[0..n.to_u64()]) ?? ""
-        assert std.text.contains(html, r#"href="about:invalid#blocked""#)
-        assert !std.text.contains(html, r#"href="javascript:"#)
-        assert std.text.contains(html, r#"href="mailto:contact@example.test""#)
-        assert std.text.contains(html, r#"href="https://linkedin.example/in/x""#)
+        std.test.assert_msg(
+            std.text.contains(html, r#"href="about:invalid#blocked""#),
+            "${label}: blocked URL present",
+        )
+        std.test.assert_msg(
+            !std.text.contains(html, r#"href="javascript:"#),
+            "${label}: no javascript URL",
+        )
+        std.test.assert_msg(
+            std.text.contains(html, r#"href="mailto:contact@example.test""#),
+            "${label}: mailto preserved",
+        )
+        std.test.assert_msg(
+            std.text.contains(html, r#"href="https://linkedin.example/in/x""#),
+            "${label}: https preserved",
+        )
     }
 }
 

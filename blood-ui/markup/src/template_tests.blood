@@ -175,8 +175,10 @@ test "scanner classifies holes by HTML context" {
     }
     for idx in [9u64, 11, 13, 15, 17] {
         match nodes[idx] {
-            TemplateNode.Hole { ctx, .. } => assert ctx is HoleContext.AttrUrl,
-            _ => assert false,
+            TemplateNode.Hole { ctx, .. } => {
+                std.test.assert_msg(ctx is HoleContext.AttrUrl, "URL attribute hole at node ${idx}")
+            }
+            _ => std.test.fail_msg("expected URL attribute hole at node ${idx}"),
         }
     }
 
@@ -193,7 +195,10 @@ test "scanner allows safe mixed URL prefixes and refuses scheme-position holes" 
         r#"<a href="java{script}:alert(1)">x</a>"#,
         r#"<a href="{a}/{b}">x</a>"#,
     ] {
-        assert std.text.contains(scan_error(src), "mixed URL attribute `href`")
+        std.test.assert_msg(
+            std.text.contains(scan_error(src), "mixed URL attribute `href`"),
+            "refuses mixed URL `${src}`",
+        )
     }
     for src in [
         r#"<a href="mailto:{user}">x</a>"#,
@@ -212,14 +217,20 @@ test "scanner refuses ping attributes and meta refresh content" {
         r#"<a ping="{url}">x</a>"#,
         r#"<a ping="/u/{id}">x</a>"#,
     ] {
-        assert std.text.contains(scan_error(src), "unsafe attribute `ping`")
+        std.test.assert_msg(
+            std.text.contains(scan_error(src), "unsafe attribute `ping`"),
+            "refuses ping `${src}`",
+        )
     }
     for src in [
         r#"<meta http-equiv="refresh" content="0;url={url}">"#,
         r#"<meta content="0;url={url}" http-equiv="refresh">"#,
         r#"<meta content="{x}" http-equiv="refresh">"#,
     ] {
-        assert std.text.contains(scan_error(src), "meta refresh `content`")
+        std.test.assert_msg(
+            std.text.contains(scan_error(src), "meta refresh `content`"),
+            "refuses meta refresh `${src}`",
+        )
     }
     let _ = scan_template(r#"<meta name="description" content="{description}">"#)?
 }
@@ -317,8 +328,11 @@ test "render blocks dangerous URL schemes and allows safe ones" {
         "data:text/html,hi",
         "vbscript:msgbox(1)",
     ] {
-        assert blood_ui.render(Link { href: href.clone() }).into_str()
-            == r#"<a href="about:invalid#blocked">x</a>"#
+        std.test.assert_eq_str(
+            "blocked URL `${href}`",
+            blood_ui.render(Link { href: href.clone() }).into_str(),
+            r#"<a href="about:invalid#blocked">x</a>"#,
+        )
     }
     assert blood_ui.render(Xlink { href: "javascript:alert(1)" }).into_str()
         == r#"<svg><use xlink:href="about:invalid#blocked"/></svg>"#

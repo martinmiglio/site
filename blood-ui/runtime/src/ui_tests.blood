@@ -70,13 +70,20 @@ test "active nav, wordmark and left pane on home are handled no-ops" {
 
 test "wordmark and left pane start a leave transition with a close timer" {
     for kind in [ClickKind.Wordmark, ClickKind.LeftPane] {
+        let label: str = if kind is ClickKind.Wordmark { "wordmark" } else { "left pane" }
         let st = state_for(.About, true)
         let fx = no_effects()
-        assert click_step(mut st, kind, 0, "", mut fx, .Full)
-        assert st.route is .About && st.phase is .Leaving && st.route_token == 1
-        assert fx.count == 2
-        assert fx.items[0] == Effect.RouteLeavingOn
-        assert fx.items[1] == Effect.Schedule { kind: .RouteClose, ms: 140, token: 1 }
+        std.test.assert_msg(click_step(mut st, kind, 0, "", mut fx, .Full), "${label} click handled")
+        std.test.assert_msg(
+            st.route is .About && st.phase is .Leaving && st.route_token == 1,
+            "${label} click starts leaving detail route",
+        )
+        std.test.assert_msg(fx.count == 2, "${label} click schedules leave + close timer")
+        std.test.assert_msg(fx.items[0] == Effect.RouteLeavingOn, "${label} starts leaving effect")
+        std.test.assert_msg(
+            fx.items[1] == Effect.Schedule { kind: .RouteClose, ms: 140, token: 1 },
+            "${label} schedules route close timer",
+        )
     }
 }
 
