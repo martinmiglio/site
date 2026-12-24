@@ -1,0 +1,9 @@
+// expect: template at byte
+// expect: bool hole `flag` is not allowed
+namespace blood_ui
+
+@derive(blood_ui.Template)
+@blood_ui.html("<p>{flag}</p>")
+priv struct BoolHole {
+    priv flag: bool
+}

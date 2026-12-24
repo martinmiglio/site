@@ -1,0 +1,9 @@
+// expect: template at byte
+// expect: collection hole `items` is not allowed
+namespace blood_ui
+
+@derive(blood_ui.Template)
+@blood_ui.html("<p>{items}</p>")
+priv struct VecHole {
+    priv items: Vec<str>
+}

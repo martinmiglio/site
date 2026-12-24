@@ -1,0 +1,551 @@
+/// Blood visual layer for the CapsulesBackground.
+/// Renders the 14 neumorphic pills and the pointer-driven motion.
+/// Text, SEO, wash gradients and the right-edge mask stay in DOM/CSS.
+namespace preview
+
+const SETPOINTS: [f32; 7] = [0.28, 0.62, 0.38, 0.55, 0.42, 0.70, 0.33]
+// CSS `--gap-size` is declared `@property { inherits: false }` on `.capsules-col` but read on
+// the child `.capsules-pill`, so every pill resolves the initial value 0.06.
+const GAP_SIZE: f32 = 0.06
+const TONES: [u8; 7] = [0u8, 1u8, 2u8, 3u8, 0u8, 1u8, 3u8]
+const DESKTOP_ONLY: [bool; 7] = [true, true, true, true, false, false, false]
+
+const INFLUENCE: f32 = 1.9
+const GAP_SCALE: f32 = 0.65
+const TRAVEL_DVH: f32 = 1.08
+const GAP_FRAC: f32 = 0.015
+
+// CSS transition timings (nanoseconds).
+const XY_DUR_NS: u64 = 650_000_000u64
+const ACTIVE_DUR_NS: u64 = 120_000_000u64
+const OPEN_DUR_NS: u64 = 520_000_000u64
+const CLOSE_DUR_NS: u64 = 380_000_000u64
+const OPEN_STAGGER_NS: u64 = 30_000_000u64
+
+// Outer box-shadow (blur 30px -> sigma 15px): 14 visible quantile layers (from a 16-layer CDF
+// sampling; bands fully inside the pill are dropped). OUTER_E is the expansion in points
+// (largest first); OUTER_F is the midpoint cumulative alpha fraction for that band.
+const OUTER_N: u64 = 14u64
+const OUTER_E: [f32; 14] = [
+    30.806, 20.680, 15.676, 11.993, 8.921, 6.187, 3.645, 1.204,
+    -1.204, -3.645, -6.187, -8.921, -11.993, -15.676
+]
+const OUTER_F: [f32; 14] = [
+    0.043062, 0.112784, 0.178192, 0.242860, 0.307266, 0.371556, 0.435790, 0.500000,
+    0.564210, 0.628444, 0.692734, 0.757140, 0.821808, 0.887216
+]
+
+// Inset box-shadow (blur 14px -> sigma 7px): edge gradient strips clipped by the pill capsule.
+// Main strips match the edge-to-interior Gaussian integral (~16pt), spill strips are tighter
+// (~9pt). Curved cap shoulders are approximated only by the intersecting strips (soft residual).
+const INSET_T_MAIN: f32 = 16.0
+const INSET_T_SPILL: f32 = 9.0
+const INSET_WHITE_MAIN: f32 = 0.44
+const INSET_WHITE_SPILL: f32 = 0.108
+const INSET_DARK_MAIN: f32 = 0.145
+const INSET_DARK_SPILL: f32 = 0.035
+// Canvas2D gradient stops with zero alpha are reported as `transparent` (black RGB), which
+// darkens mid-fade; a tiny non-zero alpha keeps the stop's RGB hue intact.
+const INSET_ZERO: f32 = 0.002
+// Subdivide each CSS gradient stop interval so WebGPU's linear-space mix approximates sRGB.
+const BODY_SUB: u64 = 4u64
+
+// Box-shadow palette from `.capsules-pill` in src/assets/index.css.
+const SHADOW_WHITE: u32 = 0xffffffu32
+const SHADOW_BLUE: u32 = 0xd1d9e6u32
+const SHADOW_DARK: u32 = 0x788a78u32
+const OUTER_BLUE_ALPHA: f32 = 0.9
+const OUTER_WHITE_ALPHA: f32 = 0.95
+
+
+const CLOCK_TOKEN: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 10.0, bounce: 0.0 }
+    exit: ui.motion.Spring { duration: 10.0, bounce: 0.0 }
+}
+const SNAP_TOKEN: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.01, bounce: 0.0 }
+    exit: ui.motion.Spring { duration: 0.01, bounce: 0.0 }
+}
+
+@derive(Copy)
+enum Msg {
+    Move(f32, f32)
+    Leave
+    Open
+    Close
+}
+
+struct Model {
+    open: bool = false
+    has_pointer: bool = false
+    active_target: f32 = 0.0
+    reduced: bool = false
+    now_ns: u64 = 0
+
+    // Pointer target (normalized stage coords) and eased transitions.
+    tx: f32 = 0.5
+    ty: f32 = 0.5
+    px_from: f32 = 0.5
+    px_to: f32 = 0.5
+    px_start: u64 = 0
+    px_anim: bool = false
+    py_from: f32 = 0.5
+    py_to: f32 = 0.5
+    py_start: u64 = 0
+    py_anim: bool = false
+
+    // --active 120ms linear transition.
+    act_from: f32 = 0.0
+    act_to: f32 = 0.0
+    act_start: u64 = 0
+    act_anim: bool = false
+
+    // Per-column open/close transition (staggered while opening).
+    col_from: [f32; 7] = [0.0; 7]
+    col_start: [u64; 7] = [0u64; 7]
+    col_anim: [bool; 7] = [false; 7]
+    col_to: f32 = 0.0
+    col_open_mode: bool = false
+}
+
+priv fn color(hex: u32) -> ui.Color {
+    ui.Color.from_rgb(hex, 1.0)
+}
+
+priv fn bezier_coord(t: f64, p1: f64, p2: f64) -> f64 {
+    let c = 3.0 * p1
+    let b = 3.0 * (p2 - p1) - c
+    let a = 1.0 - c - b
+    ((a * t + b) * t + c) * t
+}
+
+priv fn bezier_rate(t: f64, p1: f64, p2: f64) -> f64 {
+    let c = 3.0 * p1
+    let b = 3.0 * (p2 - p1) - c
+    let a = 1.0 - c - b
+    (3.0 * a * t + 2.0 * b) * t + c
+}
+
+priv fn bezier_solve(u: f64, x1: f64, x2: f64) -> f64 {
+    let t = u
+    for _ in 0..8 {
+        let rate = bezier_rate(t, x1, x2)
+        if rate.abs() < 1.0e-6 { break }
+        let step = (bezier_coord(t, x1, x2) - u) / rate
+        t = t - step
+        if t >= 0.0 && t <= 1.0 && step.abs() < 1.0e-10 { return t }
+    }
+    let lo: f64 = 0.0
+    let hi: f64 = 1.0
+    for _ in 0..52 {
+        let mid = 0.5 * (lo + hi)
+        if bezier_coord(mid, x1, x2) < u { lo = mid } else { hi = mid }
+    }
+    0.5 * (lo + hi)
+}
+
+priv fn bezier_y(u: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
+    let t = bezier_solve(u.to_f64(), x1.to_f64(), x2.to_f64())
+    bezier_coord(t, y1.to_f64(), y2.to_f64()).to_f32()
+}
+
+priv fn ramp(now: u64, start: u64, delay: u64, dur: u64) -> f32 {
+    let s = start + delay
+    if now <= s {
+        0.0
+    } else if dur == 0u64 || now - s >= dur {
+        1.0
+    } else {
+        ((now - s).to_f64() / dur.to_f64()).to_f32()
+    }
+}
+
+priv fn eval_px(s: Model, now: u64) -> f32 {
+    if !s.px_anim { return s.px_to }
+    let u = ramp(now, s.px_start, 0u64, XY_DUR_NS)
+    if u <= 0.0 { return s.px_from }
+    if u >= 1.0 { return s.px_to }
+    s.px_from + (s.px_to - s.px_from) * bezier_y(u, 0.34, 1.56, 0.64, 1.0)
+}
+
+priv fn eval_py(s: Model, now: u64) -> f32 {
+    if !s.py_anim { return s.py_to }
+    let u = ramp(now, s.py_start, 0u64, XY_DUR_NS)
+    if u <= 0.0 { return s.py_from }
+    if u >= 1.0 { return s.py_to }
+    s.py_from + (s.py_to - s.py_from) * bezier_y(u, 0.34, 1.56, 0.64, 1.0)
+}
+
+priv fn eval_active(s: Model, now: u64) -> f32 {
+    if !s.act_anim { return s.act_to }
+    let u = ramp(now, s.act_start, 0u64, ACTIVE_DUR_NS)
+    if u <= 0.0 { return s.act_from }
+    if u >= 1.0 { return s.act_to }
+    s.act_from + (s.act_to - s.act_from) * u
+}
+
+priv fn col_delay(s: Model, i: u64) -> u64 {
+    if s.col_open_mode { i * OPEN_STAGGER_NS } else { 0u64 }
+}
+
+priv fn col_dur(s: Model) -> u64 {
+    if s.col_open_mode { OPEN_DUR_NS } else { CLOSE_DUR_NS }
+}
+
+priv fn eval_col(s: Model, i: u64, now: u64) -> f32 {
+    if !s.col_anim[i] { return s.col_to }
+    let u = ramp(now, s.col_start[i], col_delay(s, i), col_dur(s))
+    if u <= 0.0 { return s.col_from[i] }
+    if u >= 1.0 { return s.col_to }
+    let e = if s.col_open_mode {
+        bezier_y(u, 0.4, 0.0, 0.2, 1.0)
+    } else {
+        bezier_y(u, 0.22, 1.0, 0.36, 1.0)
+    }
+    s.col_from[i] + (s.col_to - s.col_from[i]) * e
+}
+
+priv fn col_active(s: Model, i: u64, now: u64) -> bool {
+    if !s.col_anim[i] { return false }
+    now < s.col_start[i] + col_delay(s, i) + col_dur(s)
+}
+
+priv fn px_active(s: Model, now: u64) -> bool {
+    s.px_anim && now < s.px_start + XY_DUR_NS
+}
+
+priv fn py_active(s: Model, now: u64) -> bool {
+    s.py_anim && now < s.py_start + XY_DUR_NS
+}
+
+priv fn active_active(s: Model, now: u64) -> bool {
+    s.act_anim && now < s.act_start + ACTIVE_DUR_NS
+}
+
+// ---- Drawing helpers -------------------------------------------------------
+
+// Subdivides one CSS stop interval into BODY_SUB sRGB-interpolated sub-segments so both
+// Canvas2D (sRGB) and WebGPU (linear mix) track the CSS gradient.
+priv fn draw_interval(
+    mut v: ui.View<Msg>, key: str, a: f32, b: f32, from_hex: u32, to_hex: u32, w: f32, h: f32
+) {
+    let c0 = color(from_hex)
+    let c1 = color(to_hex)
+    for j in 0..BODY_SUB {
+        let t0 = j.to_f32() / BODY_SUB.to_f32()
+        let t1 = (j + 1u64).to_f32() / BODY_SUB.to_f32()
+        let fa = a + (b - a) * t0
+        let fb = a + (b - a) * t1
+        let top = fa * h
+        let seg_h = if b >= 1.0 && j + 1u64 == BODY_SUB { (1.0 - fa) * h } else { (fb - fa) * h + 1.0 }
+        let st = v.style(ui.Style {
+            gradient: .Some(ui.Gradient {
+                from: ui.Color.mix_srgb(c0, c1, t0)
+                to: ui.Color.mix_srgb(c0, c1, t1)
+                vertical: true
+            })
+        })
+        let wrap = ui.Box {
+            w: .Fixed { pt: w }
+            h: .Fixed { pt: h }
+            pad: ui.Insets { left: 0.0, top: top, right: 0.0, bottom: 0.0 }
+        }
+        v.stack("${key}_${j}", wrap) { mut v =>
+            v.rect("seg", ui.Box { style: st, w: .Fixed { pt: w }, h: .Fixed { pt: seg_h } })
+        }
+    }
+}
+
+priv fn draw_tone(mut v: ui.View<Msg>, tone: u8, w: f32, h: f32) {
+    match tone {
+        0u8 => {
+            draw_interval(mut v, "g0", 0.0, 0.45, 0xf4f6f2u32, 0xe8eae3u32, w, h)
+            draw_interval(mut v, "g1", 0.45, 1.0, 0xe8eae3u32, 0xd8dad3u32, w, h)
+        }
+        1u8 => {
+            draw_interval(mut v, "g0", 0.0, 0.50, 0xf4f6f2u32, 0xcfe3bcu32, w, h)
+            draw_interval(mut v, "g1", 0.50, 1.0, 0xcfe3bcu32, 0xeaece5u32, w, h)
+        }
+        2u8 => {
+            draw_interval(mut v, "g0", 0.0, 0.45, 0xb4cd9du32, 0x25c922u32, w, h)
+            draw_interval(mut v, "g1", 0.45, 0.80, 0x25c922u32, 0x7bce5fu32, w, h)
+            draw_interval(mut v, "g2", 0.80, 1.0, 0x7bce5fu32, 0xf4f6f2u32, w, h)
+        }
+        _ => {
+            draw_interval(mut v, "g0", 0.0, 0.45, 0xf4f6f2u32, 0xa6dd8au32, w, h)
+            draw_interval(mut v, "g1", 0.45, 0.70, 0xa6dd8au32, 0x25c922u32, w, h)
+            draw_interval(mut v, "g2", 0.70, 1.0, 0x25c922u32, 0xeaece5u32, w, h)
+        }
+    }
+}
+
+// Approximates one CSS outer box-shadow (offset dx/dy, blur 30px, no spread) with nested
+// filled capsule quads whose cumulative alpha follows a Gaussian CDF of edge distance.
+priv fn draw_outer_shadow(
+    mut v: ui.View<Msg>, w: f32, h: f32, dx: f32, dy: f32, rgb: u32, alpha_a: f32
+) {
+    let prev_t: f32 = 0.0
+    for k in 0..OUTER_N {
+        let e = OUTER_E[k]
+        let we = w + 2.0 * e
+        let he = h + 2.0 * e
+        if we > 0.0 && he > 0.0 {
+            let t = alpha_a * OUTER_F[k]
+            let a = if prev_t < 1.0 { (t - prev_t) / (1.0 - prev_t) } else { 0.0 }
+            prev_t = t
+            if a > 0.0005 {
+                let r = std.f32.min(we, he) * 0.5
+                let _ = v.paint_rect(ui.PaintRect {
+                    at: ui.Rect { x: dx - e, y: dy - e, w: we, h: he }
+                    fill: ui.Color.from_rgb(rgb, a)
+                    radius: r
+                })
+            }
+        }
+    }
+}
+
+priv fn draw_strip(
+    mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32,
+    rgb: u32, from_a: f32, to_a: f32, vertical: bool, pw: f32, ph: f32
+) {
+    let st = v.style(ui.Style {
+        gradient: .Some(ui.Gradient {
+            from: ui.Color.from_rgb(rgb, from_a)
+            to: ui.Color.from_rgb(rgb, to_a)
+            vertical
+        })
+    })
+    let wrap = ui.Box {
+        w: .Fixed { pt: pw }
+        h: .Fixed { pt: ph }
+        pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 }
+    }
+    v.stack(key, wrap) { mut v =>
+        v.rect("s", ui.Box { style: st, w: .Fixed { pt: w }, h: .Fixed { pt: h } })
+    }
+}
+
+// Approximates both CSS inset shadows with edge gradient strips clipped by the pill capsule.
+// Dark (-6,-6) paints first, then white (+6,+6). Strip edges fade to INSET_ZERO so no hard
+// vertical/horizontal seam appears inside a pill.
+priv fn draw_inset_shadows(mut v: ui.View<Msg>, w: f32, h: f32) {
+    let lim = std.f32.min(w, h) * 0.45
+    let tm = std.f32.min(INSET_T_MAIN, lim)
+    let ts = std.f32.min(INSET_T_SPILL, lim)
+
+    draw_strip(mut v, "d_bot", 0.0, h - tm, w, tm, SHADOW_DARK, INSET_ZERO, INSET_DARK_MAIN, true, w, h)
+    draw_strip(mut v, "d_rgt", w - tm, 0.0, tm, h, SHADOW_DARK, INSET_ZERO, INSET_DARK_MAIN, false, w, h)
+    draw_strip(mut v, "d_top", 0.0, 0.0, w, ts, SHADOW_DARK, INSET_DARK_SPILL, INSET_ZERO, true, w, h)
+    draw_strip(mut v, "d_lft", 0.0, 0.0, ts, h, SHADOW_DARK, INSET_DARK_SPILL, INSET_ZERO, false, w, h)
+
+    draw_strip(mut v, "w_top", 0.0, 0.0, w, tm, SHADOW_WHITE, INSET_WHITE_MAIN, INSET_ZERO, true, w, h)
+    draw_strip(mut v, "w_lft", 0.0, 0.0, tm, h, SHADOW_WHITE, INSET_WHITE_MAIN, INSET_ZERO, false, w, h)
+    draw_strip(mut v, "w_bot", 0.0, h - ts, w, ts, SHADOW_WHITE, INSET_ZERO, INSET_WHITE_SPILL, true, w, h)
+    draw_strip(mut v, "w_rgt", w - ts, 0.0, ts, h, SHADOW_WHITE, INSET_ZERO, INSET_WHITE_SPILL, false, w, h)
+}
+
+priv fn place_pill(
+    mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, tone: u8
+) {
+    if w <= 0.0 || h <= 0.0 { return }
+    let wrap = ui.Box {
+        w: .Fill
+        h: .Fill
+        pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 }
+    }
+    v.stack(key, wrap) { mut v =>
+        v.stack("pill", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+            // CSS paints later-listed shadows first: white (-18,-18) then blue-grey (18,18).
+            draw_outer_shadow(mut v, w, h, -18.0, -18.0, SHADOW_WHITE, OUTER_WHITE_ALPHA)
+            draw_outer_shadow(mut v, w, h, 18.0, 18.0, SHADOW_BLUE, OUTER_BLUE_ALPHA)
+
+            let clip_st = v.style(ui.Style { corners: .Capsule, clip_children: true })
+            v.stack("body", ui.Box { style: clip_st, w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+                draw_tone(mut v, tone, w, h)
+            }
+            let inset_st = v.style(ui.Style { corners: .Capsule, clip_children: true })
+            v.stack("insets", ui.Box { style: inset_st, w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+                draw_inset_shadows(mut v, w, h)
+            }
+        }
+    }
+}
+
+priv fn on_input_msg(move e: ui.InputEvent) -> ui.Reply<Msg> {
+    match e.kind {
+        .Move => {
+            let vw = e.rect.w
+            let vh = e.rect.h
+            if !(vw > 0.0 && vh > 0.0) { return .Pass }
+            let mobile = vw < 768.0
+            let stage_left = if mobile { 0.45 * vw } else { 0.40 * vw }
+            let stage_w = if mobile { 0.63 * vw } else { 0.76 * vw }
+            let stage_top = -0.08 * vh
+            let stage_h = 1.16 * vh
+            let px = e.rect.x + e.x
+            let py = e.rect.y + e.y
+            let rel_x = (px - stage_left) / stage_w
+            let rel_y = (py - stage_top) / stage_h
+            if rel_y >= 0.0 && rel_y <= 1.0 {
+                let nx = std.f32.round(rel_x * 1000.0) / 1000.0
+                let ny = std.f32.round(std.f32.clamp(rel_y, 0.01, 0.87) * 1000.0) / 1000.0
+                .Send(Msg.Move(nx, ny))
+            } else {
+                .Send(Msg.Leave)
+            }
+        }
+        .Leave | .Cancel | .Blur => .Send(Msg.Leave)
+        _ => .Pass
+    }
+}
+
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    let vp = v.vp()
+    let vw = vp.w
+    let vh = vp.h
+    let mobile = vw < 768.0
+    let now = s.now_ns
+
+    let stage_left = if mobile { 0.45 * vw } else { 0.40 * vw }
+    let stage_w = if mobile { 0.63 * vw } else { 0.76 * vw }
+    let stage_h = 1.16 * vh
+    let travel_max = TRAVEL_DVH * vh
+    // Tall canvas centered vertically so its origin sits at stage_top - travel_max; every pill
+    // position (including negative CSS stage offsets and travel) is non-negative in this space.
+    let canvas_h = stage_h + 2.0 * travel_max
+
+    let pointer_x = eval_px(s, now)
+    let pointer_y = eval_py(s, now)
+    let active = eval_active(s, now)
+
+    let animating = px_active(s, now) || py_active(s, now) || active_active(s, now)
+    for i in 0..7u64 {
+        if col_active(s, i, now) { animating = true }
+    }
+    let clock_token = if animating { CLOCK_TOKEN } else { SNAP_TOKEN }
+    let clock_target = if animating { (now.to_f64() * 1.0e-6).to_f32() } else { 0.0 }
+    let _ = v.spring("__clock", clock_target, clock_token)
+
+    v.key(.Char { ch: 'o' }, ui.Mods {}, Msg.Open)
+    v.key(.Char { ch: 'c' }, ui.Mods {}, Msg.Close)
+
+    let root = ui.Box {
+        w: .Fill
+        h: .Fill
+        justify: .Center
+        pad: ui.Insets { left: stage_left, top: 0.0, right: 0.0, bottom: 0.0 }
+    }
+    v.col("root", root) { mut v =>
+        v.stack("stage", ui.Box { w: .Fixed { pt: stage_w }, h: .Fixed { pt: canvas_h } }) { mut v =>
+            if !(mobile && s.open) {
+                let visible_count: f32 = if mobile { 3.0 } else { 7.0 }
+                let gap = GAP_FRAC * stage_w
+                let col_w = (stage_w - gap * (visible_count - 1.0)) / visible_count
+                for i in 0..7u64 {
+                    if mobile && DESKTOP_ONLY[i] { continue }
+                    let col_index = if mobile { i - 4u64 } else { i }
+                    let col_x = col_index.to_f32() * (col_w + gap)
+                    let center = col_index.to_f32() + 0.5
+                    let cursor_col = pointer_x * visible_count
+                    let distance = std.f32.abs(center - cursor_col)
+                    let weight = std.f32.max(0.0, (1.0 - distance / INFLUENCE) * active)
+                    let gap_y = SETPOINTS[i] * (1.0 - weight) + pointer_y * weight
+                    let half_gap = GAP_SIZE * GAP_SCALE / 2.0
+                    let top_frac = std.f32.max(0.0, gap_y - half_gap)
+                    let bottom_frac = std.f32.max(0.0, gap_y + half_gap)
+                    let top_h = top_frac * stage_h
+                    let bottom_h = std.f32.max(0.0, stage_h - bottom_frac * stage_h)
+                    let open_p = if mobile { 0.0 } else { eval_col(s, i, now) }
+                    let travel = travel_max * open_p
+                    let top_y = travel_max - travel
+                    let bottom_y = travel_max + bottom_frac * stage_h + travel
+                    let tone = TONES[i]
+                    place_pill(mut v, "top_${i}", col_x, top_y, col_w, top_h, tone)
+                    place_pill(mut v, "bot_${i}", col_x, bottom_y, col_w, bottom_h, tone)
+                }
+            }
+        }
+    }
+    v.on_input(on_input_msg)
+}
+
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Move(x, y) => {
+            if s.reduced || s.open {
+                if s.active_target != 0.0 {
+                    let cur = eval_active(s, s.now_ns)
+                    s.act_from = cur
+                    s.act_to = 0.0
+                    s.active_target = 0.0
+                    s.act_start = s.now_ns
+                    s.act_anim = !s.reduced && cur != 0.0
+                }
+            } else {
+                s.has_pointer = true
+                if x != s.tx {
+                    let cur = eval_px(s, s.now_ns)
+                    s.px_from = cur
+                    s.px_to = x
+                    s.px_start = s.now_ns
+                    s.px_anim = !s.reduced && cur != x
+                    s.tx = x
+                }
+                if y != s.ty {
+                    let cur = eval_py(s, s.now_ns)
+                    s.py_from = cur
+                    s.py_to = y
+                    s.py_start = s.now_ns
+                    s.py_anim = !s.reduced && cur != y
+                    s.ty = y
+                }
+                if s.active_target != 1.0 {
+                    let cur = eval_active(s, s.now_ns)
+                    s.act_from = cur
+                    s.act_to = 1.0
+                    s.active_target = 1.0
+                    s.act_start = s.now_ns
+                    s.act_anim = !s.reduced && cur != 1.0
+                }
+            }
+        }
+        .Leave => {
+            if s.active_target != 0.0 {
+                let cur = eval_active(s, s.now_ns)
+                s.act_from = cur
+                s.act_to = 0.0
+                s.active_target = 0.0
+                s.act_start = s.now_ns
+                s.act_anim = !s.reduced && cur != 0.0
+            }
+        }
+        .Open => {
+            if !s.open {
+                for i in 0..7u64 {
+                    let cur = eval_col(s, i, s.now_ns)
+                    s.col_from[i] = cur
+                    s.col_start[i] = s.now_ns
+                    s.col_anim[i] = !s.reduced && cur != 1.0
+                }
+                s.col_to = 1.0
+                s.col_open_mode = true
+                s.open = true
+            }
+        }
+        .Close => {
+            if s.open {
+                for i in 0..7u64 {
+                    let cur = eval_col(s, i, s.now_ns)
+                    s.col_from[i] = cur
+                    s.col_start[i] = s.now_ns
+                    s.col_anim[i] = !s.reduced && cur != 0.0
+                }
+                s.col_to = 0.0
+                s.col_open_mode = false
+                s.open = false
+            }
+        }
+    }
+    cmds
+}

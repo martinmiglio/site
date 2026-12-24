@@ -447,4 +447,7 @@ count.txt
 /public/llms.txt
 /public/llms-full.txt
 
+# Blood build scratch (public/blood/ artifacts are committed)
+/blood/.stage/
+
 .wrangler

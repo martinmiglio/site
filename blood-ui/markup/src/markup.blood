@@ -1,0 +1,516 @@
+/// Blood-owned static document, head/SEO and sitemap markup renderer.
+///
+/// The build-time Vite plugin calls `render_document` and `render_sitemap` across
+/// the wasm ABI with UTF-8 slices and the site-data JSON built by the TS adapter.
+/// Document/page markup is declarative (`markup_templates.blood`); this file only
+/// prepares view data, escapes sitemap locations and writes the output slice.
+namespace blood_ui
+
+priv const ROOT_TITLE: str = "Martin Miglio"
+priv const ROOT_DESCRIPTION: str = "Martin Miglio's Site"
+
+priv const TITLE_HOME: str = "Martin Miglio — Full-Stack Developer"
+priv const TITLE_ABOUT: str = "About | Martin Miglio"
+priv const TITLE_CV: str = "Experience | Martin Miglio"
+priv const TITLE_NOT_FOUND: str = "Page Not Found | Martin Miglio"
+
+priv const DESC_HOME: str = "Martin Miglio is a full-stack developer building intuitive web applications. Explore his background, experience, and selected projects."
+priv const DESC_ABOUT: str = "About Martin Miglio: a full-stack developer focused on building intuitive, reliable web applications with modern tooling."
+priv const DESC_CV: str = "Martin Miglio's work experience, education, projects, and skills — the full CV of a full-stack developer."
+
+priv const STICKY_ARROW_CLASS: str = "h-5 w-5 shrink-0 text-theme-700 transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:-translate-x-[1px] group-focus-visible:-translate-x-[1px]"
+priv const STICKY_DOWNLOAD_CLASS: str = "h-5 w-5 shrink-0 text-theme-700 transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-y-[1px] group-focus-visible:translate-y-[1px]"
+
+priv const OG_IMAGE_PATH: str = "/opengraph.png?v2"
+priv const OG_VIDEO_PATH: str = "/og-video.mp4?v1"
+
+priv const JSON_LD_OPEN: str = "<script type=\"application/ld+json\">"
+priv const JSON_LD_CLOSE: str = "</script>"
+
+priv const VIDEO_OBJECT_CONTEXT: str = "https://schema.org"
+priv const VIDEO_OBJECT_TYPE: str = "VideoObject"
+priv const VIDEO_OBJECT_NAME: str = "Martin Miglio — Product Engineer"
+priv const VIDEO_OBJECT_DESCRIPTION: str = "Animated introduction card: Martin Miglio, Product Engineer, beside seven green capsule columns."
+priv const VIDEO_OBJECT_UPLOAD_DATE: str = "2026-12-08T00:00:00Z"
+priv const VIDEO_OBJECT_DURATION: str = "PT3S"
+priv const VIDEO_OBJECT_WIDTH: u64 = 1200
+priv const VIDEO_OBJECT_HEIGHT: u64 = 630
+
+priv struct DocumentInput {
+    priv path: str
+    priv css_href: str
+    priv script_src: str
+    priv site_url: str
+}
+
+/// Page metadata in one table: the 404 page keeps the root title/description for social cards
+/// but uses its own `<title>`, is `noindex`, and omits canonical/JSON-LD/analytics.
+priv struct PageMeta {
+    priv title: str
+    priv description: str
+    priv og_title: str
+    priv og_description: str
+    priv is_not_found: bool
+    priv is_home: bool
+    priv is_detail: bool
+}
+
+priv fn page_meta(page: Page) -> PageMeta {
+    match page {
+        Page.Home => PageMeta {
+            title: TITLE_HOME,
+            description: DESC_HOME,
+            og_title: TITLE_HOME,
+            og_description: DESC_HOME,
+            is_not_found: false,
+            is_home: true,
+            is_detail: false,
+        },
+        Page.About => PageMeta {
+            title: TITLE_ABOUT,
+            description: DESC_ABOUT,
+            og_title: TITLE_ABOUT,
+            og_description: DESC_ABOUT,
+            is_not_found: false,
+            is_home: false,
+            is_detail: true,
+        },
+        Page.Cv => PageMeta {
+            title: TITLE_CV,
+            description: DESC_CV,
+            og_title: TITLE_CV,
+            og_description: DESC_CV,
+            is_not_found: false,
+            is_home: false,
+            is_detail: true,
+        },
+        Page.NotFound => PageMeta {
+            title: TITLE_NOT_FOUND,
+            description: ROOT_DESCRIPTION,
+            og_title: ROOT_TITLE,
+            og_description: ROOT_DESCRIPTION,
+            is_not_found: true,
+            is_home: false,
+            is_detail: false,
+        },
+    }
+}
+
+/// Writes `value` as a JSON string literal. Escapes quotes, backslashes, control
+/// characters and `<` (so the JSON-LD cannot close its surrounding `<script>`).
+priv fn push_json_string(mut out: str, value: str) {
+    let n: u64 = value.len()
+    let run: u64 = 0
+    std.text.push(mut out, "\"")
+    for i in 0..n {
+        let c: u8 = value.byte(i)
+        if c == '"' || c == '\\' || c == '\n' || c == '\r' || c == '\t' || c == '<' || c < 32 {
+            if i > run {
+                std.text.push(mut out, value[run..i])
+            }
+            if c == '"' {
+                std.text.push(mut out, "\\\"")
+            } else if c == '\\' {
+                std.text.push(mut out, "\\\\")
+            } else if c == '\n' {
+                std.text.push(mut out, "\\n")
+            } else if c == '\r' {
+                std.text.push(mut out, "\\r")
+            } else if c == '\t' {
+                std.text.push(mut out, "\\t")
+            } else if c == '<' {
+                std.text.push(mut out, "\\u003c")
+            } else {
+                std.text.push(mut out, "\\u00")
+                let hi: u64 = c.to_u64() >> 4
+                let lo: u64 = c.to_u64() & 15
+                std.text.push_scalar(mut out, std.enc.hex_digit_lower(hi).to_u32())
+                std.text.push_scalar(mut out, std.enc.hex_digit_lower(lo).to_u32())
+            }
+            run = i + 1
+        }
+    }
+    if run < n {
+        std.text.push(mut out, value[run..n])
+    }
+    std.text.push(mut out, "\"")
+}
+
+priv fn build_video_object(page_url: str, image_url: str, video_url: str) -> SafeHtml {
+    let json: str = std.text.with_capacity(512)
+    std.text.push(mut json, "{\"@context\":\"")
+    std.text.push(mut json, VIDEO_OBJECT_CONTEXT)
+    std.text.push(mut json, "\",\"@type\":\"")
+    std.text.push(mut json, VIDEO_OBJECT_TYPE)
+    std.text.push(mut json, "\",\"name\":")
+    push_json_string(mut json, VIDEO_OBJECT_NAME)
+    std.text.push(mut json, ",\"description\":")
+    push_json_string(mut json, VIDEO_OBJECT_DESCRIPTION)
+    std.text.push(mut json, ",\"thumbnailUrl\":[")
+    push_json_string(mut json, image_url)
+    std.text.push(mut json, "],\"uploadDate\":\"")
+    std.text.push(mut json, VIDEO_OBJECT_UPLOAD_DATE)
+    std.text.push(mut json, "\",\"duration\":\"")
+    std.text.push(mut json, VIDEO_OBJECT_DURATION)
+    std.text.push(mut json, "\",\"contentUrl\":")
+    push_json_string(mut json, video_url)
+    std.text.push(mut json, ",\"url\":")
+    push_json_string(mut json, page_url)
+    std.text.push(mut json, ",\"width\":")
+    std.text.push_u64(mut json, VIDEO_OBJECT_WIDTH)
+    std.text.push(mut json, ",\"height\":")
+    std.text.push_u64(mut json, VIDEO_OBJECT_HEIGHT)
+    std.text.push(mut json, "}")
+
+    let out: str = std.text.with_capacity(json.len() + JSON_LD_OPEN.len() + JSON_LD_CLOSE.len())
+    std.text.push(mut out, JSON_LD_OPEN)
+    std.text.push(mut out, json)
+    std.text.push(mut out, JSON_LD_CLOSE)
+    SafeHtml.raw_trusted(out)
+}
+
+priv fn site_url_for(site_url: str, path: str) -> str {
+    let out: str = std.text.with_capacity(site_url.len() + path.len())
+    std.text.push(mut out, site_url)
+    std.text.push(mut out, path)
+    out
+}
+
+priv fn build_head(move meta: PageMeta, path: str, site_url: str, css_href: str) -> HeadTemplate {
+    let PageMeta { title, description, og_title, og_description, is_not_found, is_home, .. } = meta
+    let page_url: str = site_url_for(site_url, path)
+    let image_url: str = site_url_for(site_url, OG_IMAGE_PATH)
+    let video_url: str = site_url_for(site_url, OG_VIDEO_PATH)
+    let video_object: SafeHtml = if is_home {
+        build_video_object(page_url, image_url, video_url)
+    } else {
+        SafeHtml.raw_trusted("")
+    }
+    let has_css: bool = css_href.len() > 0
+    HeadTemplate {
+        title,
+        description,
+        og_title,
+        og_description,
+        page_url,
+        image_url,
+        video_url,
+        css_href: css_href.clone(),
+        is_not_found,
+        has_css,
+        is_home,
+        video_object,
+    }
+}
+
+priv fn build_social_links(data: SiteData) -> SocialLinksTemplate {
+    let links: Vec<SocialLinkItem> = Vec.with_capacity(data.social.len())
+    for i in 0..data.social.len() {
+        let social: SocialItem = data.social[i]
+        let icon_html: SafeHtml = match social_icon_kind(social.icon) {
+            .Some(kind) => social_icon(kind, "h-5 w-5 shrink-0"),
+            .None => SafeHtml.raw_trusted(""),
+        }
+        links.push(SocialLinkItem {
+            name: social.name.clone(),
+            link: social.link.clone(),
+            icon_html,
+            has_prev: i > 0,
+        })
+    }
+    SocialLinksTemplate { links }
+}
+
+priv fn build_contact_menu(data: SiteData) -> ContactMenuTemplate {
+    ContactMenuTemplate { social_links: build_social_links(data) }
+}
+
+priv fn build_sticky_back() -> StickyBackButtonTemplate {
+    StickyBackButtonTemplate {
+        arrow_icon: arrow_left_icon(STICKY_ARROW_CLASS, "2.25"),
+    }
+}
+
+priv fn build_sticky_download() -> StickyDownloadButtonTemplate {
+    StickyDownloadButtonTemplate {
+        download_icon: download_icon(STICKY_DOWNLOAD_CLASS, "2.25"),
+    }
+}
+
+priv fn build_company_heading(company: str, link: str) -> CompanyHeadingTemplate {
+    CompanyHeadingTemplate {
+        company: company.clone(),
+        link: link.clone(),
+    }
+}
+
+priv fn build_date_range(start_label: str, end_label: str) -> DateRangeTemplate {
+    DateRangeTemplate {
+        start_label: start_label.clone(),
+        end_label: end_label.clone(),
+    }
+}
+
+priv fn build_badges(labels: Vec<str>) -> BadgesTemplate {
+    BadgesTemplate { labels: labels.clone() }
+}
+
+priv fn build_highlights(items: Vec<str>) -> HighlightsTemplate {
+    HighlightsTemplate {
+        has_highlights: items.len() > 0,
+        items: items.clone(),
+    }
+}
+
+priv fn build_role_card(group: WorkGroup, role: WorkRole) -> RoleCardTemplate {
+    RoleCardTemplate {
+        company_heading: build_company_heading(group.company, group.link),
+        title: role.title.clone(),
+        date_range: build_date_range(role.start_label, role.end_label),
+        badges: build_badges(group.badges),
+        highlights: build_highlights(role.highlights),
+    }
+}
+
+priv fn build_company_group_card(group: WorkGroup) -> CompanyGroupCardTemplate {
+    let roles: Vec<RoleEntryItem> = Vec.with_capacity(group.roles.len())
+    for i in 0..group.roles.len() {
+        let role: WorkRole = group.roles[i]
+        roles.push(RoleEntryItem {
+            has_prev: i > 0,
+            title: role.title.clone(),
+            date_range: build_date_range(role.start_label, role.end_label),
+            highlights: build_highlights(role.highlights),
+        })
+    }
+    CompanyGroupCardTemplate {
+        company_heading: build_company_heading(group.company, group.link),
+        badges: build_badges(group.badges),
+        roles,
+    }
+}
+
+priv fn build_work_cards(data: SiteData) -> Vec<WorkCardItem> {
+    let cards: Vec<WorkCardItem> = Vec.with_capacity(data.work_groups.len())
+    let count: u64 = 0
+    for i in 0..data.work_groups.len() {
+        let group: WorkGroup = data.work_groups[i]
+        if group.roles.len() > 1 {
+            let card: SafeHtml = blood_ui.render(build_company_group_card(group))
+            cards.push(WorkCardItem {
+                has_prev: count > 0,
+                card,
+            })
+            count += 1
+        } else if group.roles.len() == 1 {
+            let role: WorkRole = group.roles[0]
+            let card: SafeHtml = blood_ui.render(build_role_card(group, role))
+            cards.push(WorkCardItem {
+                has_prev: count > 0,
+                card,
+            })
+            count += 1
+        }
+    }
+    cards
+}
+
+priv fn build_education_cards(data: SiteData) -> Vec<EducationCardTemplate> {
+    let cards: Vec<EducationCardTemplate> = Vec.with_capacity(data.education.len())
+    for i in 0..data.education.len() {
+        let education: EducationItem = data.education[i]
+        cards.push(EducationCardTemplate {
+            has_prev: i > 0,
+            school: education.school.clone(),
+            degree: education.degree.clone(),
+            start_label: education.start_label.clone(),
+            end_label: education.end_label.clone(),
+        })
+    }
+    cards
+}
+
+priv fn build_skill_cards(data: SiteData) -> Vec<SkillCardTemplate> {
+    let cards: Vec<SkillCardTemplate> = Vec.with_capacity(data.skills.len())
+    for i in 0..data.skills.len() {
+        let skill: SkillItem = data.skills[i]
+        cards.push(SkillCardTemplate {
+            has_prev: i > 0,
+            label: skill.label.clone(),
+            details: skill.details.clone(),
+        })
+    }
+    cards
+}
+
+priv fn build_project_cards(data: SiteData) -> Vec<ProjectCardTemplate> {
+    let cards: Vec<ProjectCardTemplate> = Vec.with_capacity(data.projects.len())
+    for i in 0..data.projects.len() {
+        let project: ProjectItem = data.projects[i]
+        cards.push(ProjectCardTemplate {
+            has_prev: i > 0,
+            title: project.title.clone(),
+            href: project.href.clone(),
+            badges: build_badges(project.tech_stack),
+            description: project.description.clone(),
+        })
+    }
+    cards
+}
+
+priv fn build_about_page(data: SiteData) -> AboutPageTemplate {
+    AboutPageTemplate {
+        sticky_back: build_sticky_back(),
+        name: data.name.clone(),
+        location_link: data.location_link.clone(),
+        location: data.location.clone(),
+        summary: data.summary.clone(),
+        globe_icon: globe_icon("h-4 w-4"),
+    }
+}
+
+priv fn build_cv_page(data: SiteData) -> CvPageTemplate {
+    CvPageTemplate {
+        sticky_back: build_sticky_back(),
+        work_cards: build_work_cards(data),
+        education: build_education_cards(data),
+        skills: build_skill_cards(data),
+        projects: build_project_cards(data),
+        sticky_download: build_sticky_download(),
+    }
+}
+
+priv fn build_home_layout(page: Page, path: str, data: SiteData) -> HomeLayoutTemplate {
+    let is_home: bool = page is Page.Home
+    let content: SafeHtml = match page {
+        Page.About => blood_ui.render(build_about_page(data)),
+        Page.Cv => blood_ui.render(build_cv_page(data)),
+        Page.Home | Page.NotFound => SafeHtml.raw_trusted(""),
+    }
+    HomeLayoutTemplate {
+        is_home,
+        about_link: NavLinkTemplate {
+            to: "/about",
+            label: "ABOUT",
+            event: "Home Bio Link Clicked",
+            active: page is Page.About,
+        },
+        cv_link: NavLinkTemplate {
+            to: "/cv",
+            label: "EXPERIENCE",
+            event: "Home CV Link Clicked",
+            active: page is Page.Cv,
+        },
+        contact_menu: build_contact_menu(data),
+        arrow_icon: arrow_up_right_icon("h-6 w-6 shrink-0", "2.5"),
+        path: path.clone(),
+        content,
+    }
+}
+
+priv fn build_document(page: Page, input: DocumentInput, data: SiteData) -> DocumentTemplate {
+    let meta: PageMeta = page_meta(page)
+    let is_not_found: bool = meta.is_not_found
+    let is_detail: bool = meta.is_detail
+    let page_html: SafeHtml = if is_not_found {
+        blood_ui.render(NotFoundPageTemplate {})
+    } else {
+        blood_ui.render(build_home_layout(page, input.path, data))
+    }
+    DocumentTemplate {
+        head: build_head(move meta, input.path, input.site_url, input.css_href),
+        background: BackgroundTemplate { is_detail },
+        page: page_html,
+        has_script: input.script_src.len() > 0,
+        script_src: input.script_src.clone(),
+    }
+}
+
+priv fn xml_loc(site_url: str, route: str) -> SafeHtml {
+    let out: str = std.text.with_capacity(site_url.len() + route.len())
+    push_xml_text_escaped(mut out, site_url)
+    push_xml_text_escaped(mut out, route)
+    SafeHtml.raw_trusted(out)
+}
+
+priv fn build_sitemap(site_url: str) -> str {
+    let sitemap = SitemapTemplate {
+        root_loc: xml_loc(site_url, "/"),
+        about_loc: xml_loc(site_url, "/about"),
+        cv_loc: xml_loc(site_url, "/cv"),
+    }
+    let rendered: SafeHtml = blood_ui.render(sitemap)
+    rendered.into_str()
+}
+
+@export("render_document")
+pub fn render_document(
+    path: [u8],
+    css_href: [u8],
+    script_src: [u8],
+    site_url: [u8],
+    data_json: [u8],
+    mut out: [u8],
+) -> u32 {
+    let path_text: str = try {
+        std.text.from_utf8_slice(path)?
+    } catch {
+        std.Malformed { .. } => {
+            return 0
+        }
+    }
+    let .Some(page) = page_of(path_text) else { return 0 }
+    let data: SiteData = try {
+        std.json.decode_bytes<SiteData>(data_json)?
+    } catch {
+        std.json.Bad { .. } => {
+            return 0
+        }
+    }
+    let css_text: str = try {
+        std.text.from_utf8_slice(css_href)?
+    } catch {
+        std.Malformed { .. } => {
+            return 0
+        }
+    }
+    let script_text: str = try {
+        std.text.from_utf8_slice(script_src)?
+    } catch {
+        std.Malformed { .. } => {
+            return 0
+        }
+    }
+    let site_text: str = try {
+        std.text.from_utf8_slice(site_url)?
+    } catch {
+        std.Malformed { .. } => {
+            return 0
+        }
+    }
+    let origin: str = normalize_site_url(site_text)
+
+    let input: DocumentInput = DocumentInput {
+        path: path_text,
+        css_href: css_text,
+        script_src: script_text,
+        site_url: origin,
+    }
+    let document: SafeHtml = blood_ui.render(build_document(page, input, data))
+    let html: str = document.into_str()
+    write_output(html, mut out)
+}
+
+@export("render_sitemap")
+pub fn render_sitemap(site_url: [u8], mut out: [u8]) -> u32 {
+    let site_text: str = try {
+        std.text.from_utf8_slice(site_url)?
+    } catch {
+        std.Malformed { .. } => {
+            return 0
+        }
+    }
+    let origin: str = normalize_site_url(site_text)
+    let xml: str = build_sitemap(origin)
+    write_output(xml, mut out)
+}

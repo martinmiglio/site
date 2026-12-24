@@ -1,0 +1,886 @@
+/// Compile-time HTML templates for Blood: `@derive(blood_ui.Template)` with
+/// `@blood_ui.html("...")` scans the template at compile time, validates every hole against the
+/// struct's field types and emits `impl blood_ui.Template for Struct`.
+namespace blood_ui
+
+/// HTML that has already been escaped/built safely. Only `render` and `SafeHtml.raw_trusted`
+/// construct it; a plain `str` cannot become markup by accident.
+pub struct SafeHtml {
+    priv text: str
+}
+
+pub fn SafeHtml.as_str(v: SafeHtml) -> view str {
+    v.text
+}
+
+pub fn SafeHtml.into_str(move v: SafeHtml) -> str {
+    let SafeHtml { text } = v
+    text
+}
+
+/// Marks `s` as trusted markup as it stands.
+pub fn SafeHtml.raw_trusted(move s: str) -> SafeHtml {
+    SafeHtml { text: s }
+}
+
+/// The escaping HTML writer handed to `Template.render`.
+pub struct Html {
+    priv text: str
+}
+
+pub fn Html.new() -> Html {
+    Html { text: "" }
+}
+
+/// Finishes a manual writer and marks its accumulated output as trusted `SafeHtml`.
+pub fn Html.finish(move out: Html) -> SafeHtml {
+    let Html { text } = out
+    SafeHtml { text }
+}
+
+/// Appends static template markup verbatim.
+pub fn raw_markup(mut out: Html, s: str) {
+    std.text.push(mut out.text, s)
+}
+
+/// Appends a `str` escaped for element text.
+pub fn text(mut out: Html, s: str) {
+    push_escaped(mut out.text, s, false)
+}
+
+/// Appends a `str` escaped for a quoted attribute value.
+pub fn attr_text(mut out: Html, s: str) {
+    push_escaped(mut out.text, s, true)
+}
+
+/// Appends a URL attribute value: allows `http:`, `https:`, `mailto:` or relative/hash/query
+/// URLs and replaces any other scheme with `about:invalid#blocked`, then attribute-escapes it.
+pub fn attr_url(mut out: Html, s: str) {
+    if url_allowed(s) {
+        push_escaped(mut out.text, s, true)
+    } else {
+        std.text.push(mut out.text, "about:invalid#blocked")
+    }
+}
+
+/// Appends one URL component mixed with static URL text: percent-encodes bytes outside the
+/// RFC 3986 unreserved set (the result contains no HTML-special bytes).
+pub fn attr_url_part(mut out: Html, s: str) {
+    std.enc.push_percent(mut out.text, s, std.enc.PercentSet.Component)
+}
+
+/// Appends a `u64` in decimal.
+pub fn u64(mut out: Html, v: u64) {
+    std.text.push_u64(mut out.text, v)
+}
+
+/// Appends an `i64` in decimal.
+pub fn i64(mut out: Html, v: i64) {
+    std.text.push_i64(mut out.text, v)
+}
+
+/// Appends already-safe HTML verbatim.
+pub fn safe(mut out: Html, v: SafeHtml) {
+    std.text.push(mut out.text, v.text)
+}
+
+/// Renders `v` through its `Template` impl into a `SafeHtml` document.
+pub fn render<T: blood_ui.Template>(v: T) -> SafeHtml {
+    let out: Html = Html.new()
+    blood_ui.Template.render(v, mut out)
+    Html.finish(move out)
+}
+
+/// Whether `s` is a safe URL attribute value: an allowed scheme (`http`, `https`, `mailto`) or a
+/// relative URL, hash, query or protocol-relative URL with no scheme.
+priv fn url_allowed(s: str) -> bool {
+    let n: u64 = s.len()
+    let start: u64 = 0
+    while start < n && s.byte(start) <= 32 {
+        start += 1
+    }
+    if start >= n {
+        return true
+    }
+    let colon: u64 = n
+    let i: u64 = start
+    while i < n {
+        let c: u8 = s.byte(i)
+        if c == ':' {
+            colon = i
+            break
+        }
+        if c == '/' || c == '?' || c == '#' {
+            break
+        }
+        i += 1
+    }
+    if colon == n {
+        return true
+    }
+    let slen: u64 = colon - start
+    if slen == 0 {
+        return false
+    }
+    for k in 0..slen {
+        let c: u8 = s.byte(start + k)
+        let alpha: bool = std.text.is_ascii_alpha(c)
+        let digit: bool = std.text.is_ascii_digit(c)
+        let other: bool = c == '+' || c == '-' || c == '.'
+        if k == 0 && !alpha {
+            return false
+        }
+        if !(alpha || digit || other) {
+            return false
+        }
+    }
+    let scheme: view str = s[start..colon]
+    std.text.eq_ignore_ascii_case(scheme, "http")
+        || std.text.eq_ignore_ascii_case(scheme, "https")
+        || std.text.eq_ignore_ascii_case(scheme, "mailto")
+}
+
+// ── Compile-time template derive ────────────────────────────────────────────────────────────
+
+/// Attribute keys accepted by `@blood_ui.html(...)` on a `@derive(blood_ui.Template)` struct.
+pub struct HtmlAttrs {
+    /// Template source text (the leading positional argument of `@blood_ui.html`).
+    pub src: str = ""
+}
+
+/// Marker attribute trait for `@blood_ui.html(...)`; deriving it directly is refused.
+@deriver(blood_ui.derive_html_attr, attrs: blood_ui.HtmlAttrs)
+pub trait html {}
+
+/// Compile-time HTML template trait: derive it on a struct with `@blood_ui.html("...")`.
+@deriver(
+    blood_ui.derive_template,
+    attr_owner: blood_ui.html,
+    uses: [
+        blood_ui.raw_markup,
+        blood_ui.text,
+        blood_ui.attr_text,
+        blood_ui.attr_url,
+        blood_ui.attr_url_part,
+        blood_ui.u64,
+        blood_ui.i64,
+        blood_ui.safe,
+    ],
+)
+pub trait Template {
+    /// Writes `v`'s template into `out`.
+    fn render(v: Self, mut out: blood_ui.Html)
+}
+
+@budget(max_steps: 1000)
+pub fn derive_html_attr(s: std.meta.Schema) -> std.meta.DerivePlan {
+    let _ = s
+    std.meta.DerivePlan.Refuse {
+        field: "",
+        reason: "`blood_ui.html` is a template attribute for `@derive(blood_ui.Template)`, not a derive trait",
+    }
+}
+
+priv fn scalar_name(k: std.meta.Scalar) -> str {
+    match k {
+        std.meta.Scalar.U8 => "u8",
+        std.meta.Scalar.U16 => "u16",
+        std.meta.Scalar.U32 => "u32",
+        std.meta.Scalar.U64 => "u64",
+        std.meta.Scalar.I8 => "i8",
+        std.meta.Scalar.I16 => "i16",
+        std.meta.Scalar.I32 => "i32",
+        std.meta.Scalar.I64 => "i64",
+        std.meta.Scalar.F32 => "f32",
+        std.meta.Scalar.F64 => "f64",
+        std.meta.Scalar.F16 => "f16",
+        std.meta.Scalar.Bool => "bool",
+    }
+}
+
+priv fn ty_name(s: std.meta.Schema, ty: std.meta.Ty) -> str {
+    if ty.id >= s.types.len() {
+        return "unknown"
+    }
+    match s.types[ty.id] {
+        std.meta.TyNode.Unit => "()",
+        std.meta.TyNode.Bool => "bool",
+        std.meta.TyNode.Str => "str",
+        std.meta.TyNode.Scalar { kind } => scalar_name(kind),
+        std.meta.TyNode.Named { def, args } => {
+            let info = std.meta.def_info(s, def)
+            let base: str = if info.path.len() > 0 {
+                info.path.clone()
+            } else if info.name.len() > 0 {
+                info.name.clone()
+            } else {
+                "named type"
+            }
+            if args.len() == 0 {
+                base
+            } else {
+                let out: str = base
+                std.text.push(mut out, "<")
+                for i in 0..args.len() {
+                    if i > 0 {
+                        std.text.push(mut out, ", ")
+                    }
+                    std.text.push(mut out, ty_name(s, args[i]))
+                }
+                std.text.push(mut out, ">")
+                out
+            }
+        }
+        std.meta.TyNode.Slice { elem } => {
+            let out: str = "["
+            std.text.push(mut out, ty_name(s, elem))
+            std.text.push(mut out, "]")
+            out
+        }
+        std.meta.TyNode.Array { len, elem } => {
+            let out: str = "["
+            std.text.push(mut out, ty_name(s, elem))
+            std.text.push(mut out, "; ")
+            std.text.push_u64(mut out, len.to_u64())
+            std.text.push(mut out, "]")
+            out
+        }
+        std.meta.TyNode.View { elem } => {
+            let out: str = "view "
+            std.text.push(mut out, ty_name(s, elem))
+            out
+        }
+        std.meta.TyNode.Mut { elem } => {
+            let out: str = "mut "
+            std.text.push(mut out, ty_name(s, elem))
+            out
+        }
+        _ => "type",
+    }
+}
+
+priv fn unwrap_view(s: std.meta.Schema, ty: std.meta.Ty) -> std.meta.Ty {
+    let cur: std.meta.Ty = ty
+    let depth: u64 = 0
+    while depth < 16 && cur.id < s.types.len() {
+        match s.types[cur.id] {
+            std.meta.TyNode.View { elem } => {
+                cur = elem
+                depth += 1
+            }
+            _ => return cur,
+        }
+    }
+    cur
+}
+
+priv fn is_bool_ty(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
+    let u: std.meta.Ty = unwrap_view(s, ty)
+    u.id < s.types.len() && s.types[u.id] is std.meta.TyNode.Bool
+}
+
+priv fn is_str_ty(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
+    let u: std.meta.Ty = unwrap_view(s, ty)
+    u.id < s.types.len() && s.types[u.id] is std.meta.TyNode.Str
+}
+
+priv fn is_u64_ty(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
+    let u: std.meta.Ty = unwrap_view(s, ty)
+    u.id < s.types.len() && s.types[u.id] is std.meta.TyNode.Scalar { kind: std.meta.Scalar.U64 }
+}
+
+priv fn is_i64_ty(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
+    let u: std.meta.Ty = unwrap_view(s, ty)
+    u.id < s.types.len() && s.types[u.id] is std.meta.TyNode.Scalar { kind: std.meta.Scalar.I64 }
+}
+
+priv fn is_safe_html_ty(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
+    let u: std.meta.Ty = unwrap_view(s, ty)
+    if u.id >= s.types.len() { return false }
+    match s.types[u.id] {
+        std.meta.TyNode.Named { def, args } => {
+            args.len() == 0 && std.meta.def_info(s, def).path == "blood_ui.SafeHtml"
+        }
+        _ => false,
+    }
+}
+
+priv fn is_template_ty(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
+    let u: std.meta.Ty = unwrap_view(s, ty)
+    if u.id >= s.types.len() { return false }
+    match s.types[u.id] {
+        std.meta.TyNode.Named { args, .. } => args.len() == 0 && std.meta.has_impl(s, u),
+        _ => false,
+    }
+}
+
+priv fn is_vec_like(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
+    let u: std.meta.Ty = unwrap_view(s, ty)
+    if u.id >= s.types.len() { return false }
+    match s.types[u.id] {
+        std.meta.TyNode.Array { .. } | std.meta.TyNode.Slice { .. } => true,
+        std.meta.TyNode.Named { .. } => {
+            std.meta.instance_item(s, u, "std.Vec") is .Some(_)
+        }
+        _ => false,
+    }
+}
+
+priv fn is_struct_ty(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
+    let u: std.meta.Ty = unwrap_view(s, ty)
+    if u.id >= s.types.len() { return false }
+    match s.types[u.id] {
+        std.meta.TyNode.Named { def, .. } => {
+            std.meta.def_info(s, def).shape is std.meta.DefShape.Struct { .. }
+        }
+        _ => false,
+    }
+}
+
+priv fn template_refusal(at: u64, field: str, message: str) -> std.meta.Refused {
+    std.meta.Refused {
+        field: field.clone(),
+        reason: "template at byte ${at}: ${message}",
+    }
+}
+
+priv fn each_elem_ty(
+    s: std.meta.Schema,
+    ty: std.meta.Ty,
+    field: str,
+    at: u64,
+) -> std.meta.Ty fails { std.meta.Refused } {
+    let u: std.meta.Ty = unwrap_view(s, ty)
+    let expected: str = "`{#each ...}` expects a Vec, array, or slice, found `${ty_name(s, ty)}`"
+    if u.id >= s.types.len() {
+        fail template_refusal(at, field, expected)
+    }
+    match s.types[u.id] {
+        std.meta.TyNode.Array { elem, .. } => elem,
+        std.meta.TyNode.Slice { elem } => elem,
+        std.meta.TyNode.Named { .. } => match std.meta.instance_item(s, u, "std.Vec") {
+            .Some(elem) => elem,
+            .None => fail template_refusal(at, field, expected),
+        },
+        _ => fail template_refusal(at, field, expected),
+    }
+}
+
+priv fn path_text(path: Vec<str>) -> str {
+    std.text.join(path, ".")
+}
+
+priv struct ScopeEntry {
+    priv name: str,
+    priv local: str,
+    priv ty: std.meta.Ty,
+}
+
+@derive(Copy)
+priv struct Resolved {
+    priv expr: std.meta.Expr,
+    priv ty: std.meta.Ty,
+}
+
+priv fn find_field(s: std.meta.Schema, ty: std.meta.Ty, name: str) -> Option<std.meta.Field> {
+    let u: std.meta.Ty = unwrap_view(s, ty)
+    if u.id >= s.types.len() {
+        return .None
+    }
+    match s.types[u.id] {
+        std.meta.TyNode.Named { def, .. } => match std.meta.def_info(s, def).shape {
+            std.meta.DefShape.Struct { fields, .. } => {
+                for i in 0..fields.len() {
+                    if fields[i].name == name {
+                        return .Some(fields[i].clone())
+                    }
+                }
+                .None
+            }
+            _ => .None,
+        },
+        _ => .None,
+    }
+}
+
+priv fn resolve_root(
+    mut b: std.meta.Builder,
+    s: std.meta.Schema,
+    v_expr: std.meta.Expr,
+    scopes: Vec<ScopeEntry>,
+    first: str,
+    at: u64,
+) -> Resolved fails { std.meta.Refused } {
+    for k in 0..scopes.len() {
+        let idx: u64 = scopes.len() - 1 - k
+        let sc: ScopeEntry = scopes[idx]
+        if sc.name == first {
+            return Resolved { expr: std.meta.local(mut b, sc.local), ty: sc.ty }
+        }
+    }
+    let fields: Vec<std.meta.Field> = s.fields()
+    for i in 0..fields.len() {
+        if fields[i].name == first {
+            return Resolved {
+                expr: std.meta.field_expr(mut b, v_expr, first),
+                ty: fields[i].ty,
+            }
+        }
+    }
+    fail template_refusal(at, first, "unknown template field or loop binder `${first}`")
+}
+
+priv fn resolve_path(
+    mut b: std.meta.Builder,
+    s: std.meta.Schema,
+    v_expr: std.meta.Expr,
+    scopes: Vec<ScopeEntry>,
+    path: Vec<str>,
+    at: u64,
+) -> (std.meta.Expr, std.meta.Ty) fails { std.meta.Refused } {
+    let first: str = path[0].clone()
+    let resolved: Resolved = resolve_root(mut b, s, v_expr, scopes, first, at)?
+    let expr: std.meta.Expr = resolved.expr
+    let ty: std.meta.Ty = resolved.ty
+    for i in 1..path.len() {
+        let seg: str = path[i].clone()
+        match find_field(s, ty, seg) {
+            .Some(f) => {
+                expr = std.meta.field_expr(mut b, expr, seg)
+                ty = f.ty
+            }
+            .None => {
+                let u: std.meta.Ty = unwrap_view(s, ty)
+                let is_struct: bool = if u.id < s.types.len() {
+                    match s.types[u.id] {
+                        std.meta.TyNode.Named { def, .. } => {
+                            std.meta.def_info(s, def).shape is std.meta.DefShape.Struct { .. }
+                        }
+                        _ => false,
+                    }
+                } else {
+                    false
+                }
+                let ptext: str = path_text(path)
+                if is_struct {
+                    fail template_refusal(at, ptext, "type `${ty_name(s, ty)}` has no field `${seg}`")
+                } else {
+                    fail template_refusal(at, ptext, "cannot access field `${seg}` on type `${ty_name(s, ty)}`")
+                }
+            }
+        }
+    }
+    (expr, ty)
+}
+
+priv fn call_fn(
+    mut b: std.meta.Builder,
+    s: std.meta.Schema,
+    path: str,
+    args: Vec<std.meta.CallArg>,
+) -> std.meta.Expr fails { std.meta.Refused } {
+    let f: std.meta.Def = std.meta.declared_use(s, path)?
+    std.meta.fn_call(mut b, f, args)
+}
+
+@derive(Copy, Eq)
+priv enum HoleSlot {
+    Text,
+    Attr,
+    Url,
+}
+
+priv fn hole_type_refusal(
+    s: std.meta.Schema,
+    ty: std.meta.Ty,
+    ptext: str,
+    at: u64,
+    slot: HoleSlot,
+) -> std.meta.Refused {
+    if is_bool_ty(s, ty) {
+        return template_refusal(at, ptext, "bool hole `${ptext}` is not allowed; use `{#if ...}`")
+    }
+    if is_vec_like(s, ty) {
+        return template_refusal(at, ptext, "collection hole `${ptext}` is not allowed; use `{#each ...}`")
+    }
+    if slot is HoleSlot.Text {
+        if is_struct_ty(s, ty) {
+            return template_refusal(
+                at,
+                ptext,
+                "type `${ty_name(s, ty)}` does not derive `blood_ui.Template` for hole `${ptext}`",
+            )
+        }
+        return template_refusal(
+            at,
+            ptext,
+            "unsupported hole type `${ty_name(s, ty)}` for `${ptext}`; allowed types are str, u64, i64, SafeHtml and nested Template structs",
+        )
+    }
+    let where: str = if slot is HoleSlot.Url { "URL attributes" } else { "attributes" }
+    if is_safe_html_ty(s, ty) {
+        return template_refusal(at, ptext, "`SafeHtml` hole `${ptext}` is only allowed in element text, not ${where}")
+    }
+    if is_template_ty(s, ty) {
+        return template_refusal(at, ptext, "nested template hole `${ptext}` is only allowed in element text, not ${where}")
+    }
+    if is_struct_ty(s, ty) {
+        return template_refusal(
+            at,
+            ptext,
+            "type `${ty_name(s, ty)}` does not derive `blood_ui.Template` for hole `${ptext}`",
+        )
+    }
+    let word: str = if slot is HoleSlot.Url { "URL attribute" } else { "attribute" }
+    template_refusal(
+        at,
+        ptext,
+        "unsupported ${word} hole type `${ty_name(s, ty)}` for `${ptext}`; allowed types are str, u64 and i64",
+    )
+}
+
+priv fn gen_hole_text(
+    mut b: std.meta.Builder,
+    s: std.meta.Schema,
+    out_expr: std.meta.Expr,
+    value_expr: std.meta.Expr,
+    ty: std.meta.Ty,
+    ptext: str,
+    at: u64,
+) -> std.meta.Expr fails { std.meta.Refused } {
+    if is_str_ty(s, ty) {
+        return call_fn(mut b, s, "blood_ui.text", [std.meta.inout_arg(out_expr), std.meta.read_arg(value_expr)])?
+    }
+    if is_u64_ty(s, ty) {
+        return call_fn(mut b, s, "blood_ui.u64", [std.meta.inout_arg(out_expr), std.meta.read_arg(value_expr)])?
+    }
+    if is_i64_ty(s, ty) {
+        return call_fn(mut b, s, "blood_ui.i64", [std.meta.inout_arg(out_expr), std.meta.read_arg(value_expr)])?
+    }
+    if is_safe_html_ty(s, ty) {
+        return call_fn(mut b, s, "blood_ui.safe", [std.meta.inout_arg(out_expr), std.meta.read_arg(value_expr)])?
+    }
+    if is_template_ty(s, ty) {
+        return std.meta.trait_call(
+            mut b,
+            s.trait_def,
+            "render",
+            [std.meta.read_arg(value_expr), std.meta.inout_arg(out_expr)],
+        )
+    }
+    fail hole_type_refusal(s, ty, ptext, at, HoleSlot.Text)
+}
+
+priv fn gen_hole_attr(
+    mut b: std.meta.Builder,
+    s: std.meta.Schema,
+    out_expr: std.meta.Expr,
+    value_expr: std.meta.Expr,
+    ty: std.meta.Ty,
+    ptext: str,
+    at: u64,
+    writer: str,
+    slot: HoleSlot,
+) -> std.meta.Expr fails { std.meta.Refused } {
+    if is_str_ty(s, ty) {
+        return call_fn(mut b, s, writer, [std.meta.inout_arg(out_expr), std.meta.read_arg(value_expr)])?
+    }
+    if is_u64_ty(s, ty) {
+        return call_fn(mut b, s, "blood_ui.u64", [std.meta.inout_arg(out_expr), std.meta.read_arg(value_expr)])?
+    }
+    if is_i64_ty(s, ty) {
+        return call_fn(mut b, s, "blood_ui.i64", [std.meta.inout_arg(out_expr), std.meta.read_arg(value_expr)])?
+    }
+    fail hole_type_refusal(s, ty, ptext, at, slot)
+}
+
+priv fn gen_hole(
+    mut b: std.meta.Builder,
+    s: std.meta.Schema,
+    out_expr: std.meta.Expr,
+    v_expr: std.meta.Expr,
+    scopes: Vec<ScopeEntry>,
+    path: Vec<str>,
+    ctx: blood_ui.HoleContext,
+    at: u64,
+) -> std.meta.Expr fails { std.meta.Refused } {
+    let (value_expr, ty) = resolve_path(mut b, s, v_expr, scopes, path, at)?
+    let ptext: str = path_text(path)
+    match ctx {
+        blood_ui.HoleContext.Text => gen_hole_text(mut b, s, out_expr, value_expr, ty, ptext, at)?,
+        blood_ui.HoleContext.AttrText => gen_hole_attr(
+            mut b,
+            s,
+            out_expr,
+            value_expr,
+            ty,
+            ptext,
+            at,
+            "blood_ui.attr_text",
+            HoleSlot.Attr,
+        )?,
+        blood_ui.HoleContext.AttrUrl => gen_hole_attr(
+            mut b,
+            s,
+            out_expr,
+            value_expr,
+            ty,
+            ptext,
+            at,
+            "blood_ui.attr_url",
+            HoleSlot.Url,
+        )?,
+        blood_ui.HoleContext.AttrUrlPart => gen_hole_attr(
+            mut b,
+            s,
+            out_expr,
+            value_expr,
+            ty,
+            ptext,
+            at,
+            "blood_ui.attr_url_part",
+            HoleSlot.Url,
+        )?,
+    }
+}
+
+priv fn gen_nodes(
+    mut b: std.meta.Builder,
+    s: std.meta.Schema,
+    nodes: Vec<blood_ui.TemplateNode>,
+    scopes: Vec<ScopeEntry>,
+    mut next_id: u64,
+    out_expr: std.meta.Expr,
+    v_expr: std.meta.Expr,
+) -> std.meta.Expr fails { std.meta.Refused } {
+    let steps: Vec<std.meta.Step> = Vec.with_capacity(nodes.len())
+    for node in nodes {
+        let stmt: std.meta.Expr = match node {
+            blood_ui.TemplateNode.Text { text } => if text.len() == 0 {
+                std.meta.unit(mut b)
+            } else {
+                let lit: std.meta.Expr = std.meta.str_lit(mut b, text)
+                call_fn(
+                    mut b,
+                    s,
+                    "blood_ui.raw_markup",
+                    [std.meta.inout_arg(out_expr), std.meta.read_arg(lit)],
+                )?
+            },
+            blood_ui.TemplateNode.Hole { path, ctx, at } => {
+                gen_hole(mut b, s, out_expr, v_expr, scopes, path, ctx, at)?
+            }
+            blood_ui.TemplateNode.Each { path, binder, body, at } => {
+                gen_each(
+                    mut b,
+                    s,
+                    out_expr,
+                    v_expr,
+                    scopes,
+                    path,
+                    binder,
+                    body,
+                    at,
+                    mut next_id,
+                )?
+            }
+            blood_ui.TemplateNode.If { path, negated, then_body, else_body, at } => {
+                gen_if(
+                    mut b,
+                    s,
+                    out_expr,
+                    v_expr,
+                    scopes,
+                    path,
+                    negated,
+                    then_body,
+                    else_body,
+                    at,
+                    mut next_id,
+                )?
+            }
+        }
+        steps.push(std.meta.Step.Do { expr: stmt })
+    }
+    let tail: std.meta.Expr = std.meta.unit(mut b)
+    std.meta.seq(mut b, steps, tail)
+}
+
+priv fn gen_each(
+    mut b: std.meta.Builder,
+    s: std.meta.Schema,
+    out_expr: std.meta.Expr,
+    v_expr: std.meta.Expr,
+    scopes: Vec<ScopeEntry>,
+    path: Vec<str>,
+    binder: str,
+    body: Vec<blood_ui.TemplateNode>,
+    at: u64,
+    mut next_id: u64,
+) -> std.meta.Expr fails { std.meta.Refused } {
+    let (seq_expr, seq_ty) = resolve_path(mut b, s, v_expr, scopes, path, at)?
+    let elem_ty: std.meta.Ty = each_elem_ty(s, seq_ty, path_text(path), at)?
+    let local_name: str = std.meta.numbered("tpl_", next_id)
+    next_id += 1
+    let pat: std.meta.Pat = std.meta.bind_pat(mut b, local_name)
+    let inner_scopes: Vec<ScopeEntry> = scopes.clone()
+    inner_scopes.push(ScopeEntry { name: binder.clone(), local: local_name.clone(), ty: elem_ty })
+    let body_expr: std.meta.Expr = gen_nodes(
+        mut b,
+        s,
+        body,
+        inner_scopes,
+        mut next_id,
+        out_expr,
+        v_expr,
+    )?
+    let each: std.meta.ForExpr = std.meta.ForExpr {
+        ty: elem_ty,
+        source: std.meta.ForSource.Seq { access: std.meta.Convention.Read, seq: seq_expr },
+        else_body: .None,
+        binder: pat,
+        body: body_expr,
+    }
+    std.meta.push_expr(mut b, std.meta.ExprNode.For { each })
+}
+
+priv fn gen_if(
+    mut b: std.meta.Builder,
+    s: std.meta.Schema,
+    out_expr: std.meta.Expr,
+    v_expr: std.meta.Expr,
+    scopes: Vec<ScopeEntry>,
+    path: Vec<str>,
+    negated: bool,
+    then_body: Vec<blood_ui.TemplateNode>,
+    else_body: Vec<blood_ui.TemplateNode>,
+    at: u64,
+    mut next_id: u64,
+) -> std.meta.Expr fails { std.meta.Refused } {
+    let (cond_expr, ty) = resolve_path(mut b, s, v_expr, scopes, path, at)?
+    let ptext: str = path_text(path)
+    if !is_bool_ty(s, ty) {
+        fail template_refusal(at, ptext, "`{#if ...}` path `${ptext}` must be bool, found `${ty_name(s, ty)}`")
+    }
+    let cond: std.meta.Expr = if negated {
+        std.meta.push_expr(mut b, std.meta.ExprNode.Unary { op: std.meta.UnOp.Not, operand: cond_expr })
+    } else {
+        cond_expr
+    }
+    let then_expr: std.meta.Expr = gen_nodes(
+        mut b,
+        s,
+        then_body,
+        scopes,
+        mut next_id,
+        out_expr,
+        v_expr,
+    )?
+    let else_expr: std.meta.Expr = gen_nodes(
+        mut b,
+        s,
+        else_body,
+        scopes,
+        mut next_id,
+        out_expr,
+        v_expr,
+    )?
+    std.meta.if_expr(mut b, cond, then_expr, else_expr)
+}
+
+priv fn has_type_param(s: std.meta.Schema, ty: std.meta.Ty, depth: u64) -> bool {
+    if depth >= 32 || ty.id >= s.types.len() {
+        return false
+    }
+    match s.types[ty.id] {
+        std.meta.TyNode.Param { .. } => true,
+        std.meta.TyNode.Named { args, .. } => {
+            for a in args {
+                if has_type_param(s, a, depth + 1) {
+                    return true
+                }
+            }
+            false
+        }
+        std.meta.TyNode.Slice { elem }
+            | std.meta.TyNode.Array { elem, .. }
+            | std.meta.TyNode.Buf { elem }
+            | std.meta.TyNode.View { elem }
+            | std.meta.TyNode.Mut { elem } => has_type_param(s, elem, depth + 1),
+        std.meta.TyNode.Tuple { items } => {
+            for it in items {
+                if has_type_param(s, it, depth + 1) {
+                    return true
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+@budget(max_steps: 8000000)
+pub fn derive_template(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        let info: std.meta.DefInfo = std.meta.def_info(s, s.target)
+        if info.generic_path.len() > 0 || info.type_args.len() > 0 {
+            fail std.meta.Refused {
+                field: "",
+                reason: "`blood_ui.Template` does not support generic structs",
+            }
+        }
+        let fields: Vec<std.meta.Field> = match info.shape {
+            std.meta.DefShape.Struct { linear: false, fields } => fields,
+            std.meta.DefShape.Struct { linear: true, .. } => fail std.meta.Refused {
+                field: "",
+                reason: "`blood_ui.Template` cannot be derived for a linear struct",
+            },
+            _ => fail std.meta.Refused {
+                field: "",
+                reason: "`blood_ui.Template` can only be derived for a struct",
+            },
+        }
+        for i in 0..fields.len() {
+            let f: std.meta.Field = fields[i].clone()
+            if has_type_param(s, f.ty, 0) {
+                fail std.meta.Refused {
+                    field: f.name.clone(),
+                    reason: "`blood_ui.Template` does not support generic fields",
+                }
+            }
+        }
+        let attrs: Vec<std.meta.AttrArg> = std.meta.def_attrs(s, s.target)
+        if attrs.len() == 0 || !(std.meta.has_attr(attrs, "src")?) {
+            fail std.meta.Refused {
+                field: "",
+                reason: "missing `@blood_ui.html(\"...\")` template attribute",
+            }
+        }
+        let src: str = std.meta.attr_str(attrs, "src", "")?
+        let nodes: Vec<blood_ui.TemplateNode> = try {
+            blood_ui.scan_template(src)?
+        } catch {
+            blood_ui.TemplateError { at, message } => fail std.meta.Refused {
+                field: "",
+                reason: "template at byte ${at}: ${message}",
+            },
+        }
+        let b: std.meta.Builder = std.meta.builder(s)
+        let out_expr: std.meta.Expr = std.meta.param(mut b, 1)
+        let v_expr: std.meta.Expr = std.meta.param(mut b, 0)
+        let scopes: Vec<ScopeEntry> = Vec.new()
+        let next_id: u64 = 0
+        let body: std.meta.Expr = gen_nodes(
+            mut b,
+            s,
+            nodes,
+            scopes,
+            mut next_id,
+            out_expr,
+            v_expr,
+        )?
+        std.meta.emit_one(b, "render", std.meta.OverflowMode.Default, body)
+    } catch {
+        std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason },
+    }
+}

@@ -1,0 +1,31 @@
+/// Blood UI runtime module for the static site: owns the contact-menu and
+/// client-route state decisions, while a small JS bridge
+/// (src/blood-site/runtime.ts) performs DOM work. The namespace stays
+/// `blood_ui` and the wasm ABI is unchanged.
+Package {
+    name: "blood_ui_runtime"
+    src: "src"
+    toolchain: "0.0.19"
+    caps: []
+    ffi: Ffi {
+        symbols: [
+            "dom_apply_route",
+            "dom_contact",
+            "dom_contact_hide",
+            "dom_init",
+            "dom_push_state",
+            "dom_reduced_motion",
+            "dom_reload",
+            "dom_replace_state",
+            "dom_route_leaving",
+            "dom_schedule",
+            "mount",
+            "click",
+            "contact_toggle",
+            "key",
+            "timer",
+            "popstate",
+            "unmount"
+        ]
+    }
+}

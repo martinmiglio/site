@@ -19,6 +19,10 @@
     "**/.output",
     "**/.tanstack",
     "**/.nitro",
+    "**/.stage",
+    "**/.stage/**",
+    "**/blood-ui/markup.wasm",
+    "**/src/blood-site/golden/**",
     "**/bun.lockb"
   ]
 }
