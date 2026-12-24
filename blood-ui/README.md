@@ -268,7 +268,7 @@ done
 ```
 
 Run the same commands with `--engine native` on native x86-64-v3 hosts; the
-runtime suite has 17 tests and the markup suite has 37 tests.
+runtime suite has 19 tests and the markup suite has 29 tests.
 
 On a host without x86-64-v3 (AVX2), set `BLOOD_CPU=generic` for native test
 compilation so the test binary runs on the host CPU.

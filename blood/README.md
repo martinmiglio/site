@@ -179,9 +179,8 @@ staged workspace every build, runs `blood check preview` and
 and updates the checksum manifests. The Blood background package is
 `caps: []` (std only).
 
-The native Blood tests can also be run with the runtime memory switches
-`BLOOD_RT_SCRUB=1` (fills freed memory and checks it on reuse; CI uses this) or
-`BLOOD_RT_GUARD=1` (guard pages, optional local check).
+The native Blood tests can also be run with `BLOOD_RT_SCRUB=1` (fills freed
+memory and checks it on reuse; CI uses this).
 
 ### Old CPU / QEMU workaround
 
