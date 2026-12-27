@@ -25,7 +25,7 @@ import {
   CROP_WIDTH,
   CROP_X,
   GAP_SCALE,
-  GREEN,
+  ACCENT,
   INK,
   MUTED,
   STAGE_HEIGHT,
@@ -102,7 +102,7 @@ const drawScene = (ctx: SKRSContext2D, t: number) => {
   ctx.fillText('Martin Miglio', 88, 300)
 
   ctx.letterSpacing = '-0.4px'
-  ctx.fillStyle = GREEN
+  ctx.fillStyle = ACCENT
   ctx.font = 'normal 48px "Golos Text"'
   ctx.fillText('Product Engineer', 88, 380)
 
