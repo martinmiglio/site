@@ -158,6 +158,11 @@ function main(): void {
   mkdirSync(BUILD_DIR, { recursive: true })
 
   const args = process.argv.slice(2)
+  for (const arg of args) {
+    if (arg.startsWith('-') && !arg.startsWith('--skip-')) {
+      throw new Error(`[build] unknown flag '${arg}'`)
+    }
+  }
   const skip = new Set(
     args.filter((arg) => arg.startsWith('--skip-')).map((arg) => arg.slice('--skip-'.length))
   )

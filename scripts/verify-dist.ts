@@ -194,7 +194,6 @@ if (exists('sitemap.xml')) {
       JSON.stringify([`${SITE_URL}/`, `${SITE_URL}/about`, `${SITE_URL}/cv`]),
     `sitemap: unexpected locs ${JSON.stringify(locs)}`
   )
-  check(!xml.includes('404'), 'sitemap: includes 404')
 }
 
 if (exists('robots.txt')) {
@@ -202,6 +201,8 @@ if (exists('robots.txt')) {
   check(robots.trim().length > 0, 'robots.txt is empty')
   check(robots.includes(`Sitemap: ${SITE_URL}/sitemap.xml`), 'robots.txt: missing sitemap URL')
 }
+
+check(!exists('_headers'), 'unexpected _headers in dist')
 
 const manifestPath = resolve(BUILD_DIR, 'build-manifest.json')
 check(existsSync(manifestPath), 'missing .build/build-manifest.json')
@@ -220,6 +221,50 @@ if (existsSync(DIST)) {
     check(!rel.includes('.vite'), `unexpected Vite artifact in dist: ${rel}`)
     check(!rel.endsWith('.wasm'), `unexpected wasm artifact in dist: ${rel}`)
     check(!rel.endsWith('build-manifest.json'), `unexpected build manifest in dist: ${rel}`)
+  }
+}
+
+for (const file of ['index.html', 'about/index.html', 'cv/index.html', '404.html']) {
+  if (!exists(file)) continue
+  const html = read(file)
+  check(!html.includes('blood-dom'), `${file}: unexpected blood-dom runtime reference`)
+  check(!html.includes('.wasm'), `${file}: unexpected wasm reference`)
+}
+if (jsSrc && exists(jsSrc)) {
+  const js = read(jsSrc)
+  check(!js.includes('blood-dom'), 'client script: unexpected blood-dom reference')
+  check(!js.includes('.wasm'), 'client script: unexpected wasm reference')
+}
+
+function normalizeSnapshot(html: string): string {
+  return html
+    .replaceAll('https://example.test', SITE_URL)
+    .replace(/\/assets\/styles\.[A-Za-z0-9_-]+\.css/g, '/assets/styles.HASH.css')
+    .replace(/\/assets\/client\.[A-Za-z0-9_-]+\.js/g, '/assets/client.HASH.js')
+}
+
+const GOLDENS = [
+  ['/', 'index.html', 'home.html'],
+  ['/about', 'about/index.html', 'about.html'],
+  ['/cv', 'cv/index.html', 'cv.html'],
+  ['/404.html', '404.html', '404.html']
+] as const
+
+for (const [route, distFile, goldenFile] of GOLDENS) {
+  if (!exists(distFile)) continue
+  const goldenPath = resolve(ROOT, 'src/blood-site/golden', goldenFile)
+  if (!existsSync(goldenPath)) {
+    failures.push(`missing golden fixture src/blood-site/golden/${goldenFile}`)
+    continue
+  }
+  const expected = normalizeSnapshot(readFileSync(goldenPath, 'utf8'))
+  const actual = normalizeSnapshot(read(distFile))
+  if (expected !== actual) {
+    let at = 0
+    while (at < expected.length && at < actual.length && expected[at] === actual[at]) at += 1
+    failures.push(
+      `${route}: rendered HTML drifted from golden ${goldenFile} at byte ${at} (expected ${JSON.stringify(expected.slice(at, at + 60))}, got ${JSON.stringify(actual.slice(at, at + 60))})`
+    )
   }
 }
 

@@ -2,6 +2,7 @@
 
 Source: <https://github.com/anomalyco/blood-web>
 Commit: `47e0104` (dev branch, Dec 2026)
+Blood compatibility pin: `0.0.23` (upstream README at this commit is built with Blood 0.0.23)
 License: MIT (see `LICENSE`)
 
 Copied from the upstream checkout:

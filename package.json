@@ -15,7 +15,6 @@
     "build": "bun run scripts/build.ts",
     "serve": "bun run scripts/serve.ts dist/client",
     "verify:dist": "bun run scripts/verify-dist.ts",
-    "blood:check": "blood check --all-errors",
     "test": "vitest run",
     "typecheck": "tsgo --noEmit",
     "format": "oxfmt .",

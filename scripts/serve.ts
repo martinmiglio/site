@@ -27,6 +27,31 @@ const MIME_TYPES: Record<string, string> = {
   '.woff2': 'font/woff2'
 }
 
+type RangeResult =
+  | { kind: 'none' }
+  | { kind: 'ignore' }
+  | { kind: 'unsatisfiable' }
+  | { kind: 'partial'; start: number; end: number }
+
+const RANGE = /^bytes=(\d*)-(\d*)$/i
+
+function parseRange(header: string | undefined, size: number): RangeResult {
+  if (header === undefined) return { kind: 'none' }
+  const match = RANGE.exec(header.trim())
+  if (!match) return { kind: 'ignore' }
+  const [, rawStart, rawEnd] = match
+  if (rawStart === '' && rawEnd === '') return { kind: 'ignore' }
+  if (rawStart === '') {
+    const suffix = Number(rawEnd)
+    if (suffix <= 0 || size === 0) return { kind: 'unsatisfiable' }
+    return { kind: 'partial', start: Math.max(0, size - suffix), end: size - 1 }
+  }
+  const start = Number(rawStart)
+  const end = rawEnd === '' ? size - 1 : Math.min(Number(rawEnd), size - 1)
+  if (start >= size || start > end) return { kind: 'unsatisfiable' }
+  return { kind: 'partial', start, end }
+}
+
 function contentType(path: string): string {
   return MIME_TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream'
 }
@@ -43,7 +68,8 @@ function sendFile(
   res: ServerResponse,
   path: string,
   status: number,
-  method: string | undefined
+  method: string | undefined,
+  rangeHeader?: string
 ): void {
   let size: number
   try {
@@ -53,16 +79,39 @@ function sendFile(
     return
   }
 
-  res.writeHead(status, {
+  const range = status === 200 ? parseRange(rangeHeader, size) : { kind: 'none' as const }
+  if (range.kind === 'unsatisfiable') {
+    res.writeHead(416, {
+      'content-type': contentType(path),
+      'content-range': `bytes */${size}`,
+      'content-length': 0,
+      'accept-ranges': 'bytes',
+      'cache-control': 'no-store'
+    })
+    res.end()
+    return
+  }
+
+  const headers: Record<string, string | number> = {
     'content-type': contentType(path),
-    'content-length': size,
+    'content-length': range.kind === 'partial' ? range.end - range.start + 1 : size,
+    'accept-ranges': 'bytes',
     'cache-control': 'no-store'
-  })
+  }
+  let responseStatus = status
+  let streamOptions: { start?: number; end?: number } | undefined
+  if (range.kind === 'partial') {
+    responseStatus = 206
+    headers['content-range'] = `bytes ${range.start}-${range.end}/${size}`
+    streamOptions = { start: range.start, end: range.end }
+  }
+
+  res.writeHead(responseStatus, headers)
   if (method === 'HEAD') {
     res.end()
     return
   }
-  const stream = createReadStream(path)
+  const stream = createReadStream(path, streamOptions)
   stream.on('error', () => res.destroy())
   stream.pipe(res)
 }
@@ -108,28 +157,30 @@ const server = createServer((req, res) => {
     return
   }
 
+  const rangeHeader = req.headers.range
+
   if (pathname === '/404' || pathname === '/404/' || pathname === '/404.html') {
     sendNotFound(res, method)
     return
   }
 
   if (pathname === '/' || pathname === '/index.html') {
-    sendFile(res, resolve(ROOT, 'index.html'), 200, method)
+    sendFile(res, resolve(ROOT, 'index.html'), 200, method, rangeHeader)
     return
   }
 
   if (pathname === '/about' || pathname === '/about/') {
-    sendFile(res, resolve(ROOT, 'about/index.html'), 200, method)
+    sendFile(res, resolve(ROOT, 'about/index.html'), 200, method, rangeHeader)
     return
   }
 
   if (pathname === '/cv' || pathname === '/cv/') {
-    sendFile(res, resolve(ROOT, 'cv/index.html'), 200, method)
+    sendFile(res, resolve(ROOT, 'cv/index.html'), 200, method, rangeHeader)
     return
   }
 
   if (isFile(target)) {
-    sendFile(res, target, 200, method)
+    sendFile(res, target, 200, method, rangeHeader)
     return
   }
 
@@ -137,7 +188,7 @@ const server = createServer((req, res) => {
     if (statSync(target).isDirectory()) {
       const index = resolve(target, 'index.html')
       if (isFile(index)) {
-        sendFile(res, index, 200, method)
+        sendFile(res, index, 200, method, rangeHeader)
         return
       }
     }
