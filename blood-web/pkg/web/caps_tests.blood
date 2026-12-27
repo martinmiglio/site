@@ -1,0 +1,142 @@
+/// Unit tests for Phase 1 capabilities: O(N) keyed diff (>8 items), strict CSP,
+/// extended BWOP ops + Cmds + Event parsers, BWC2, BWGL, BWAU, and WorkerReq/WorkerAction.
+namespace web_caps_tests
+
+@derive(Copy, Eq, Show)
+enum M { Ping, Pong }
+
+test "keyed reconciler Map fast path (>8 items)" {
+    let rec = web.Reconciler.new<M>()
+    let ops = web.OpBuf.new()
+    let v0 = web.View.new<M>()
+    v0.ul { v =>
+        for i in 0..20u64 {
+            v.li { v => v.key("k-$i"); v.text("row $i") }
+        }
+    }
+    rec.mount(move v0, mut ops)
+
+    // Remove k-10 and prepend k-99: expect 1 remove, 1 create_el, 1 insert_before.
+    ops.clear()
+    let v1 = web.View.new<M>()
+    v1.ul { v =>
+        v.li { v => v.key("k-99"); v.text("row 99") }
+        for i in 0..20u64 {
+            if i == 10u64 { continue }
+            v.li { v => v.key("k-$i"); v.text("row $i") }
+        }
+    }
+    rec.update(move v1, mut ops)
+    assert ops.count_opcode(web.OP_REMOVE) == 1u32
+    assert ops.count_opcode(web.OP_CREATE_EL) == 1u32
+    assert ops.count_opcode(web.OP_INSERT_BEFORE) == 1u32
+}
+
+test "strict_csp omits executable inline scripts and orders shims before runtime" {
+    let v = web.View.new<web.NoMsg>()
+    v.island<web.NoMsg, M>(
+        web.IslandSpec { name: "hero", src: "/page.wasm", entry: "hero", trigger: .Load },
+        { iv => iv.canvas { iv => iv.id("c") } },
+    )
+    let h = web.Head.new("Blood")
+    h.strict_csp = true
+    h.theme_init = true
+    h.modulepreload("/assets/blood-gpu.js")
+    h.module_script("/assets/blood-gpu.js")
+    h.add_json_ld("{\"@type\":\"WebSite\"}")
+    let html = web.Document.from_view(move h, v).render()
+    assert html.contains("data-bw-theme-init=\"1\"")
+    assert html.contains("data-bw-entry=\"hero\"")
+    assert html.contains("rel=\"modulepreload\"")
+    assert !html.contains("__bw_q")
+    assert !html.contains("localStorage.getItem")
+    assert html.contains("application/ld+json")
+    let shim_pos = html.find("/assets/blood-gpu.js\"></script>") ?? 999999u64
+    let rt_pos = html.find("/blood-dom.js\"></script>") ?? 0u64
+    assert shim_pos < rt_pos
+}
+
+test "Cmds emit_into, IslandHost.emit_cmds_only, and FLAG_HAS_BIN_CMD" {
+    let host = web.IslandHost.new<i32, M>(0i32)
+    host.cmds.prevent_default()
+    host.cmds.stop_propagation()
+    host.cmds.raf(1u32)
+    host.cmds.fetch_get(2u32, "/api/stars")
+    host.cmds.audio_bytes([1u8, 2u8, 3u8])
+    host.cmds.send(.Ping)
+    let buf: [u8; 256] = [0u8; 256]
+    let n = host.emit_cmds_only(mut buf)
+    assert n > 16u32
+    // Header byte 6 is low byte of flags -> FLAG_HAS_BIN_CMD (1).
+    assert (buf[6] & 1u8) == 1u8
+    assert host.ops.count_opcode(web.OP_PREVENT_DEFAULT) == 1u32
+    assert host.ops.count_opcode(web.OP_STOP_PROPAGATION) == 1u32
+    assert host.ops.count_opcode(web.OP_CMD) == 3u32
+    assert host.cmds.host.is_empty()
+    let q = host.take_queued()
+    assert q.len() == 1u64
+    assert q[0] == .Ping
+}
+
+test "Event payload parsers handle valid and short inputs" {
+    let pe = web.PointerEvent.parse("12.5,24,100,200,300,150,7,1,9")
+    assert pe.pointer_id == 7u32 && pe.buttons == 1u32 && pe.mods == 9u32
+    assert pe.x > 12.4 && pe.x < 12.6
+    let ke = web.KeyEvent.parse("ArrowRight\tArrowRight\t2")
+    assert ke.key == "ArrowRight" && ke.mods == web.MOD_CTRL
+    let fr = web.FetchReply.parse("200\n{\"stars\":12000}\nline2")
+    assert fr.status == 200u32 && fr.body == "{\"stars\":12000}\nline2"
+    let bm = web.BroadcastMsg.parse("mute\n1")
+    assert bm.topic == "mute" && bm.data == "1"
+    let fe = web.FrameEvent.parse("1000,16.6,2,1280,800,40")
+    assert fe.dpr > 1.9 && fe.vw > 1279.0
+    let short = web.PointerEvent.parse("")
+    assert short.pointer_id == 0u32
+}
+
+test "BWC2, BWGL, and BWAU frame headers and synth helpers" {
+    let c = web.Canvas2d.new()
+    c.size(320.0, 200.0, 2.0)
+    c.fill_rgba(232u8, 25u8, 44u8, 1.0)
+    c.fill_rect(0.0, 0.0, 100.0, 50.0)
+    let cb = c.to_vec()
+    assert cb[0] == 0x42u8 && cb[1] == 0x57u8 && cb[2] == 0x43u8 && cb[3] == 0x32u8
+    assert c.count == 3u32
+
+    let g = web.GpuBuf.new()
+    g.resize(320.0, 200.0, 2.0)
+    g.create_frag_program(1u32, "#version 300 es\nprecision mediump float;\nout vec4 o;\nvoid main(){o=vec4(1.0);}")
+    g.use_program(1u32)
+    g.clear_color(0.0, 0.0, 0.0, 1.0)
+    g.uniform_1i("u_mode", -1i32)
+    g.draw_fullscreen()
+    let gb = g.to_vec()
+    assert gb[0] == 0x42u8 && gb[1] == 0x57u8 && gb[2] == 0x47u8 && gb[3] == 0x4cu8
+    assert g.count == 6u32
+
+    let pcm = web.synth_click(880.0, 0.4)
+    assert pcm.len() > 400u64
+    let a = web.AudioBuf.new()
+    a.unlock()
+    a.load_pcm_f32(1u32, 48000u32, 1u16, pcm)
+    a.play(1u32, 10u32, 0.5, 1.0, 0.0, false, 0.0)
+    let ab = a.to_vec()
+    assert ab[0] == 0x42u8 && ab[1] == 0x57u8 && ab[2] == 0x41u8 && ab[3] == 0x55u8
+    assert a.count == 3u32
+}
+
+test "WorkerReq.parse and WorkerAction.encode round-trip" {
+    let raw = "GET\nhttps://blood-lang.org/api/stars\nblood-lang.org\n/api/stars\n\nblood-lang.org\n0\nUser-Agent: test\n\nhello"
+    let req = web.WorkerReq.parse(raw)
+    assert req.method == "GET"
+    assert req.path == "/api/stars"
+    assert !req.any_host
+    assert (req.header("user-agent") ?? "") == "test"
+    assert req.body == "hello"
+
+    let redir = web.WorkerAction.redirect(301u16, "https://blood-lang.org/").encode()
+    assert redir.starts_with("REDIRECT 301 https://blood-lang.org/\n")
+    let js = web.WorkerAction.json(200u16, "{\"ok\":true}").encode()
+    assert js.starts_with("REPLY 200\n")
+    assert js.contains("{\"ok\":true}")
+}

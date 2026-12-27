@@ -1,0 +1,82 @@
+/// Builds the static martinmiglio.dev site into `dist/client` (or args[0]).
+/// Tier 0 pages with a custom client module; emits hashed assets, sitemap.xml,
+/// robots.txt, copied `public/` files and `.build/build-manifest.json`.
+namespace site
+
+priv fn require_file(path: str, hint: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(path)? {
+        return true
+    }
+    std.sys.Stdio.eprintln("site build failed: missing required file '$path'")
+    std.sys.Stdio.eprintln("  hint: $hint")
+    false
+}
+
+priv fn add_site_pages(
+    mut site: web_build.Site,
+    origin: str,
+    css_url: str,
+    client_url: str,
+    data: SiteData,
+) {
+    site.add_page("/", build_document(Page.Home, origin, css_url, client_url, data))
+    site.add_page("/about", build_document(Page.About, origin, css_url, client_url, data))
+    site.add_page("/cv", build_document(Page.Cv, origin, css_url, client_url, data))
+    site.add_page("/404.html", build_document(Page.NotFound, origin, css_url, client_url, data))
+}
+
+priv fn run_build() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let out_dir = if args.len() > 0u64 { args[0].clone() } else { "dist/client" }
+
+    let has_content = require_file("content/site.json", "content/site.json must exist at the repository root")?
+    let has_css = require_file(".build/index.css", "compile Tailwind CSS into .build/index.css before running the site build")?
+    let has_client = require_file(".build/client.js", "bundle the client runtime into .build/client.js before running the site build")?
+    if !has_content || !has_css || !has_client {
+        return false
+    }
+
+    let raw = std.sys.Fs.read("content/site.json")?
+    let decoded: Option<SiteData> = try {
+        .Some(decode_site_data(raw)?)
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("site build failed: could not decode content/site.json: $e")
+            .None
+        }
+    }
+    let .Some(data) = decoded else { return false }
+
+    let env_url = std.sys.Env.var_non_empty("VITE_SITE_URL") ?? ""
+    let origin = resolve_origin(env_url)
+
+    let site = web_build.Site.new(out_dir)
+    site.origin = origin.clone()
+    site.public_dir = "public"
+    site.runtime_file = ""
+    site.emit_sitemap = true
+    site.emit_robots = true
+    site.emit_cf_headers = false
+    site.emit_manifest = true
+    site.manifest_path = ".build/build-manifest.json"
+
+    let css_url = site.add_asset("styles.css", ".build/index.css")?
+    let client_url = site.add_asset("client.js", ".build/client.js")?
+    add_site_pages(mut site, origin, css_url, client_url, data)
+
+    let rep = site.build()?
+    std.sys.Stdio.write_out(rep.format_table())?
+    true
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let ok = try { run_build()? } catch {
+            e => {
+                std.sys.Stdio.eprintln("site build failed: $e")
+                false
+            }
+        }
+        if ok { 0u8 } else { 1u8 }
+    }
+}

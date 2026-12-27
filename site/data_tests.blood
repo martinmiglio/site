@@ -1,0 +1,180 @@
+/// Tests for content decoding, date formatting, work grouping/badge union and
+/// site-origin normalization.
+namespace site
+
+priv const SAMPLE_DATA: str = r#"{
+  "resume": {
+    "name": "Martin Miglio",
+    "initials": "MM",
+    "location": "Michigan, USA",
+    "locationLink": "https://maps.example/mi",
+    "about": "ignored",
+    "summary": "Builds & ships <web> apps.",
+    "personalWebsiteUrl": "https://martinmiglio.dev",
+    "education": [
+      {"school": "Kettering University", "degree": "Bachelor's Degree in Computer Science", "start": "2018", "end": "2023"}
+    ],
+    "work": [
+      {"company": "Vitable Health", "link": "https://vitable.example/", "badges": ["Full-time", "Remote"], "title": "Product Engineer II", "start": "2026-10", "end": "present", "highlights": []},
+      {"company": "Vitable Health", "link": "https://vitable.example/", "badges": ["Full-time", "AI"], "title": "Product Engineer I", "start": "2025-04", "end": "2026-09", "highlights": ["Shipped & shipped <fast>"]},
+      {"company": "Revv", "link": "https://revv.example/", "badges": ["Contract"], "title": "Web Developer", "start": "2024-10", "end": "2025-07", "highlights": ["Lifted conversion"]},
+      {"company": "Vitable Health", "link": "https://vitable.example/", "badges": ["Part-time"], "title": "Advisor", "start": "2024-01", "end": "2024-06", "highlights": []}
+    ],
+    "skills": [
+      {"label": "Languages", "details": "TypeScript, Python"}
+    ],
+    "projects": [
+      {"title": "sample.fit", "techStack": ["Side Project", "TypeScript"], "description": "Music sample library <3", "link": {"label": "sample.fit", "href": "https://sample.fit/"}}
+    ]
+  },
+  "contact": {"email": "ignored@example.test"},
+  "social": [
+    {"name": "Email", "link": "mailto:contact@example.test", "icon": "mail"},
+    {"name": "LinkedIn", "link": "https://linkedin.example/in/x", "icon": "linkedin"},
+    {"name": "Instagram", "link": "https://instagram.example/x", "icon": "instagram"},
+    {"name": "Bluesky", "link": "https://bsky.example/x", "icon": "bluesky"}
+  ]
+}"#
+
+priv const MINIMAL_DATA: str = r#"{"resume":{"name":"Min","location":"Here","locationLink":"https://maps.example/here","summary":"Hi","education":[],"work":[],"skills":[],"projects":[]},"social":[]}"#
+
+priv fn empty_data() -> SiteData {
+    SiteData {
+        resume: RawResume {
+            name: "",
+            location: "",
+            location_link: "",
+            summary: "",
+            personal_website_url: "",
+            education: [],
+            work: [],
+            skills: [],
+            projects: [],
+        },
+        social: [],
+    }
+}
+
+priv fn sample_data() -> SiteData {
+    decode_site_data(SAMPLE_DATA) ?? empty_data()
+}
+
+priv fn decode_fails(raw: str) -> bool {
+    let ok = try {
+        let _ = decode_site_data(raw)?
+        true
+    } catch {
+        std.json.Bad { .. } => false
+    }
+    !ok
+}
+
+priv fn check_month(month: str, expected: str) needs { std.test.Asserts } {
+    std.test.assert_eq_str("format_month_year($month)", format_month_year(month), expected)
+}
+
+test "format_month_year maps present and year-only values" {
+    check_month("present", "Present")
+    check_month("2023", "2023")
+    check_month("2018", "2018")
+}
+
+test "format_month_year maps every month to its full English name" {
+    let months: [str; 12] = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"]
+    let names: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+    for i in 0..12 {
+        check_month("2025-${months[i]}", "${names[i]} 2025")
+    }
+}
+
+test "format_month_year leaves malformed values unchanged" {
+    check_month("", "")
+    check_month("202", "202")
+    check_month("20250", "20250")
+    check_month("-05", "-05")
+    check_month("2025-", "2025-")
+    check_month("2025-00", "2025-00")
+    check_month("2025-13", "2025-13")
+    check_month("2025-1x", "2025-1x")
+    check_month("2025-01-02", "2025-01-02")
+}
+
+test "build_work_groups collapses consecutive roles and unions badges in first-seen order" {
+    let data = sample_data()
+    let groups = build_work_groups(data.resume)
+    assert groups.len() == 3u64
+    assert groups[0].company == "Vitable Health"
+    assert groups[0].roles.len() == 2u64
+    assert groups[0].badges.len() == 3u64
+    assert groups[0].badges[0] == "Full-time"
+    assert groups[0].badges[1] == "Remote"
+    assert groups[0].badges[2] == "AI"
+    assert groups[0].roles[0].title == "Product Engineer II"
+    assert groups[0].roles[0].start_label == "October 2026"
+    assert groups[0].roles[0].end_label == "Present"
+    assert groups[0].roles[1].title == "Product Engineer I"
+    assert groups[0].roles[1].start_label == "April 2025"
+    assert groups[0].roles[1].end_label == "September 2026"
+    assert groups[0].roles[1].highlights.len() == 1u64
+    assert groups[0].roles[1].highlights[0] == "Shipped & shipped <fast>"
+}
+
+test "build_work_groups keeps non-consecutive roles at the same company separate" {
+    let data = sample_data()
+    let groups = build_work_groups(data.resume)
+    assert groups.len() == 3u64
+    assert groups[1].company == "Revv"
+    assert groups[1].roles.len() == 1u64
+    assert groups[1].badges.len() == 1u64
+    assert groups[1].badges[0] == "Contract"
+    assert groups[2].company == "Vitable Health"
+    assert groups[2].roles.len() == 1u64
+    assert groups[2].roles[0].title == "Advisor"
+    assert groups[2].badges.len() == 1u64
+    assert groups[2].badges[0] == "Part-time"
+}
+
+test "build_work_groups handles empty work history" {
+    let data = decode_site_data(MINIMAL_DATA) ?? empty_data()
+    let groups = build_work_groups(data.resume)
+    assert groups.len() == 0u64
+    assert data.resume.name == "Min"
+    assert data.resume.personal_website_url == ""
+}
+
+test "decode_site_data parses camelCase content and ignores unknown fields" {
+    let data = decode_site_data(SAMPLE_DATA) ?? empty_data()
+    assert data.resume.name == "Martin Miglio"
+    assert data.resume.location_link == "https://maps.example/mi"
+    assert data.resume.personal_website_url == "https://martinmiglio.dev"
+    assert data.resume.education.len() == 1u64
+    assert data.resume.education[0].school == "Kettering University"
+    assert data.resume.projects.len() == 1u64
+    assert data.resume.projects[0].tech_stack.len() == 2u64
+    assert data.resume.projects[0].tech_stack[1] == "TypeScript"
+    assert data.resume.projects[0].link.href == "https://sample.fit/"
+    assert data.social.len() == 4u64
+    assert data.social[0].icon == "mail"
+    assert data.social[3].link == "https://bsky.example/x"
+}
+
+test "decode_site_data fails cleanly on malformed or incomplete JSON" {
+    assert decode_fails("{")
+    assert decode_fails("[]")
+    assert decode_fails(r#"{"resume":{}}"#)
+    assert decode_fails(r#"{"resume":{"name":"x"},"social":[]}"#)
+    assert !decode_fails(MINIMAL_DATA)
+}
+
+test "normalize_site_url trims whitespace and trailing slashes" {
+    std.test.assert_eq_str("plain origin", normalize_site_url("https://example.test"), "https://example.test")
+    std.test.assert_eq_str("whitespace and slashes", normalize_site_url("  https://example.test///  "), "https://example.test")
+    std.test.assert_eq_str("empty", normalize_site_url("   "), "")
+    std.test.assert_eq_str("slashes only", normalize_site_url("///"), "")
+}
+
+test "resolve_origin falls back to production when VITE_SITE_URL is blank" {
+    std.test.assert_eq_str("blank", resolve_origin(""), "https://martinmiglio.dev")
+    std.test.assert_eq_str("whitespace", resolve_origin("   "), "https://martinmiglio.dev")
+    std.test.assert_eq_str("slashes", resolve_origin("https://preview.example///"), "https://preview.example")
+}

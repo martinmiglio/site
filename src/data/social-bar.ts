@@ -1,17 +1,11 @@
-import { Mail } from 'lucide-react'
-import type { ComponentType, SVGProps } from 'react'
-import { BlueskyIcon, InstagramIcon, LinkedinIcon } from '@/components/icons/brand-icons'
-import { CONTACT } from '@/data/contact'
+import site from '../../content/site.json' with { type: 'json' }
 
-type IconComponent = ComponentType<SVGProps<SVGSVGElement>>
+export type SocialIcon = 'mail' | 'linkedin' | 'instagram' | 'bluesky'
 
-export const socialBarData: { name: string; link: string; icon: IconComponent }[] = [
-  { name: 'Email', link: `mailto:${CONTACT.email}`, icon: Mail },
-  { name: 'LinkedIn', link: `https://www.linkedin.com/in/${CONTACT.linkedin}`, icon: LinkedinIcon },
-  {
-    name: 'Instagram',
-    link: `https://www.instagram.com/${CONTACT.instagram}`,
-    icon: InstagramIcon
-  },
-  { name: 'Bluesky', link: `https://bsky.app/profile/${CONTACT.bluesky}/`, icon: BlueskyIcon }
-]
+export const socialBarData: { name: string; link: string; icon: SocialIcon }[] = site.social.map(
+  (social) => ({
+    name: social.name,
+    link: social.link,
+    icon: social.icon as SocialIcon
+  })
+)

@@ -120,13 +120,10 @@ describe('renderCv', () => {
     const groups = groupConsecutiveRoles(RESUME_DATA.work)
 
     for (const group of groups) {
-      const headings = body.match(new RegExp(`^### \\[${group.company}\\]`, 'gm')) ?? []
-      expect(headings).toHaveLength(1)
+      const heading = `### [${group.company}](${group.link})`
+      expect(body.split(heading)).toHaveLength(2)
+      for (const role of group.roles) expect(body).toContain(role.title)
     }
-
-    expect(body).toContain('### [Vitable Health](https://vitablehealth.com/)')
-    expect(body).toContain('Product Engineer II')
-    expect(body).toContain('Product Engineer I')
   })
 
   it('renders every highlight exactly once', () => {

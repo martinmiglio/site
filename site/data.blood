@@ -1,0 +1,207 @@
+/// Raw content structs decoded from `content/site.json`, derived work grouping
+/// view models, and formatting/origin helpers for the static site build.
+namespace site
+
+@derive(std.Json)
+priv struct RawEducation {
+    priv school: str
+    priv degree: str
+    priv start: str
+    priv end: str
+}
+
+@derive(std.Json)
+priv struct RawWork {
+    priv company: str
+    priv link: str
+    priv badges: Vec<str>
+    priv title: str
+    priv start: str
+    priv end: str
+    priv highlights: Vec<str>
+}
+
+@derive(std.Json)
+priv struct RawProjectLink {
+    priv href: str
+}
+
+@derive(std.Json)
+priv struct RawProject {
+    @std.Json(rename_all: "camelCase")
+    priv title: str
+    priv tech_stack: Vec<str>
+    priv description: str
+    priv link: RawProjectLink
+}
+
+@derive(std.Json)
+priv struct RawResume {
+    @std.Json(rename_all: "camelCase")
+    priv name: str
+    priv location: str
+    priv location_link: str
+    priv summary: str
+    priv personal_website_url: str = ""
+    priv education: Vec<RawEducation>
+    priv work: Vec<RawWork>
+    priv skills: Vec<SkillItem>
+    priv projects: Vec<RawProject>
+}
+
+@derive(std.Json)
+priv struct SkillItem {
+    priv label: str
+    priv details: str
+}
+
+@derive(std.Json)
+priv struct SocialItem {
+    priv name: str
+    priv link: str
+    priv icon: str
+}
+
+@derive(std.Json)
+priv struct SiteData {
+    priv resume: RawResume
+    priv social: Vec<SocialItem>
+}
+
+priv struct WorkRole {
+    priv title: str
+    priv start_label: str
+    priv end_label: str
+    priv highlights: Vec<str>
+}
+
+priv struct WorkGroup {
+    priv company: str
+    priv link: str
+    priv badges: Vec<str>
+    priv roles: Vec<WorkRole>
+}
+
+priv fn decode_site_data(bytes: [u8]) -> SiteData fails { std.json.Bad } {
+    std.json.decode_bytes<SiteData>(bytes)?
+}
+
+priv const MONTH_NAMES: [str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+]
+
+/// `YYYY-MM` (or `YYYY`, or `present`) -> the same labels the TypeScript
+/// formatter produces for markdown/resume output.
+priv fn format_month_year(value: str) -> str {
+    if value == "present" {
+        return "Present"
+    }
+    let n: u64 = value.len()
+    if n == 4 {
+        return value.clone()
+    }
+    let dash: u64 = n
+    for i in 0..n {
+        if value.byte(i) == '-' {
+            dash = i
+            break
+        }
+    }
+    if dash == n || dash == 0 || dash + 1 >= n {
+        return value.clone()
+    }
+    let month: u64 = 0
+    for i in dash + 1..n {
+        let c: u8 = value.byte(i)
+        if c < '0' || c > '9' {
+            return value.clone()
+        }
+        month = month * 10 + (c - '0').to_u64()
+    }
+    if month < 1 || month > 12 {
+        return value.clone()
+    }
+    let out: str = std.text.with_capacity(n + 12)
+    std.text.push(mut out, MONTH_NAMES[month - 1].clone())
+    std.text.push(mut out, " ")
+    std.text.push(mut out, value[0..dash])
+    out
+}
+
+priv fn view_role(entry: RawWork) -> WorkRole {
+    WorkRole {
+        title: entry.title.clone(),
+        start_label: format_month_year(entry.start),
+        end_label: format_month_year(entry.end),
+        highlights: entry.highlights.clone(),
+    }
+}
+
+/// Collapses adjacent roles at the same company into one card and unions their
+/// badges in first-seen order, matching `groupConsecutiveRoles`/`groupBadges`.
+priv fn build_work_groups(resume: RawResume) -> Vec<WorkGroup> {
+    let groups: Vec<WorkGroup> = Vec.with_capacity(resume.work.len())
+    for i in 0..resume.work.len() {
+        let entry: RawWork = resume.work[i]
+        let new_group: bool = groups.len() == 0
+        if !new_group {
+            let last: u64 = groups.len() - 1
+            if groups[last].company != entry.company {
+                new_group = true
+            }
+        }
+        if new_group {
+            groups.push(WorkGroup {
+                company: entry.company.clone(),
+                link: entry.link.clone(),
+                badges: Vec.new(),
+                roles: Vec.new(),
+            })
+        }
+        let last_idx: u64 = groups.len() - 1
+        for badge in entry.badges {
+            if !groups[last_idx].badges.contains(badge) {
+                groups[last_idx].badges.push(badge.clone())
+            }
+        }
+        groups[last_idx].roles.push(view_role(entry))
+    }
+    groups
+}
+
+/// Trims whitespace and trailing slashes from a site origin, matching `normalizeSiteUrl`.
+priv fn normalize_site_url(raw: str) -> str {
+    let trimmed: view str = std.text.trim_view(raw)
+    let n: u64 = trimmed.len()
+    let end: u64 = n
+    while end > 0 && trimmed.byte(end - 1) == '/' {
+        end -= 1
+    }
+    if end == n {
+        return trimmed.to_owned()
+    }
+    let out: str = std.text.with_capacity(end)
+    std.text.push(mut out, trimmed[0..end])
+    out
+}
+
+/// Normalizes `VITE_SITE_URL` and falls back to production when unset/blank.
+priv fn resolve_origin(raw: str) -> str {
+    let normalized = normalize_site_url(raw)
+    if normalized.is_empty() {
+        "https://martinmiglio.dev"
+    } else {
+        normalized
+    }
+}

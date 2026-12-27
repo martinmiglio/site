@@ -1,0 +1,424 @@
+/// Tests for page/head/SEO rendering, escaping, icons, shell markup and the
+/// end-to-end `web_build.Site` output (assets, public copy, sitemap, manifest).
+namespace site
+
+priv const HOSTILE_DATA: str = r#"{
+  "resume": {
+    "name": "Evil <script>alert(1)</script> & Co",
+    "location": "Nowhere \"quoted\"",
+    "locationLink": "javascript:alert(1)",
+    "summary": "Summary <b>&</b>",
+    "education": [
+      {"school": "<School>", "degree": "A & B", "start": "2020", "end": "2021"}
+    ],
+    "work": [
+      {"company": "<Company>", "link": "javascript:alert(2)", "badges": ["Bad <badge>"], "title": "<Role>", "start": "2020-01", "end": "present", "highlights": ["Hi <there>"]}
+    ],
+    "skills": [
+      {"label": "<Label>", "details": "Details & more"}
+    ],
+    "projects": [
+      {"title": "<Project>", "techStack": ["<Tech>"], "description": "Desc <i>x</i>", "link": {"href": "javascript:alert(3)"}}
+    ]
+  },
+  "social": [
+    {"name": "Bad <Social>", "link": "javascript:alert(4)", "icon": "mail"},
+    {"name": "Email", "link": "mailto:test@example.test", "icon": "mail"}
+  ]
+}"#
+
+priv fn hostile_data() -> SiteData {
+    decode_site_data(HOSTILE_DATA) ?? empty_data()
+}
+
+priv fn render_html(
+    page: Page,
+    origin: str,
+    css_url: str,
+    client_url: str,
+    data: SiteData,
+) -> str {
+    build_document(page, origin, css_url, client_url, data).render()
+}
+
+priv fn sample_html(page: Page) -> str {
+    render_html(page, "https://example.test", "/assets/styles.css", "/assets/client.js", sample_data())
+}
+
+priv fn assert_contains(haystack: str, needle: str, label: str) needs { std.test.Asserts } {
+    std.test.assert_msg(haystack.contains(needle), label)
+}
+
+priv fn assert_not_contains(haystack: str, needle: str, label: str) needs { std.test.Asserts } {
+    std.test.assert_msg(!haystack.contains(needle), label)
+}
+
+priv fn count_occurrences(haystack: str, needle: str) -> u64 {
+    std.text.split(haystack, needle).len() - 1
+}
+
+priv fn assert_count(haystack: str, needle: str, want: u64, label: str) needs { std.test.Asserts } {
+    std.test.assert_eq("$label: count of '$needle'", count_occurrences(haystack, needle), want)
+}
+
+test "home head contains the full SEO, OpenGraph, Twitter and asset metadata" {
+    let html = sample_html(Page.Home)
+    assert_contains(html, "<title>Martin Miglio — Full-Stack Developer</title>", "home title")
+    assert_contains(html, r#"<meta name="description" content="Martin Miglio is a full-stack developer building intuitive web applications. Explore his background, experience, and selected projects.">"#, "home description")
+    assert_contains(html, r#"<link rel="canonical" href="https://example.test/">"#, "home canonical")
+    assert_contains(html, r#"<meta property="og:type" content="video.other">"#, "og type")
+    assert_contains(html, r#"<meta property="og:site_name" content="Martin Miglio">"#, "og site_name")
+    assert_contains(html, r#"<meta property="og:title" content="Martin Miglio — Full-Stack Developer">"#, "og title")
+    assert_contains(html, r#"<meta property="og:description" content="Martin Miglio is a full-stack developer building intuitive web applications. Explore his background, experience, and selected projects.">"#, "og description")
+    assert_contains(html, r#"<meta property="og:url" content="https://example.test/">"#, "og url")
+    assert_contains(html, r#"<meta property="og:image" content="https://example.test/opengraph.png?v2">"#, "og image")
+    assert_contains(html, r#"<meta property="og:image:type" content="image/png">"#, "og image type")
+    assert_contains(html, r#"<meta property="og:image:width" content="1200">"#, "og image width")
+    assert_contains(html, r#"<meta property="og:image:height" content="630">"#, "og image height")
+    assert_contains(html, r#"<meta property="og:image:alt" content="Martin Miglio, Product Engineer, beside seven green capsule columns">"#, "og image alt")
+    assert_contains(html, r#"<meta name="twitter:card" content="summary_large_image">"#, "twitter card")
+    assert_contains(html, r#"<meta name="twitter:title" content="Martin Miglio — Full-Stack Developer">"#, "twitter title")
+    assert_contains(html, r#"<meta name="twitter:description" content="Martin Miglio is a full-stack developer building intuitive web applications. Explore his background, experience, and selected projects.">"#, "twitter description")
+    assert_contains(html, r#"<meta name="twitter:image" content="https://example.test/opengraph.png?v2">"#, "twitter image")
+    assert_contains(html, r#"<meta name="twitter:image:alt" content="Martin Miglio, Product Engineer, beside seven green capsule columns">"#, "twitter image alt")
+    assert_contains(html, r#"<meta property="og:video" content="https://example.test/og-video.mp4?v1">"#, "og video")
+    assert_contains(html, r#"<meta property="og:video:url" content="https://example.test/og-video.mp4?v1">"#, "og video url")
+    assert_contains(html, r#"<meta property="og:video:secure_url" content="https://example.test/og-video.mp4?v1">"#, "og video secure url")
+    assert_contains(html, r#"<meta property="og:video:type" content="video/mp4">"#, "og video type")
+    assert_contains(html, r#"<meta property="og:video:width" content="1200">"#, "og video width")
+    assert_contains(html, r#"<meta property="og:video:height" content="630">"#, "og video height")
+    assert_contains(html, r#"<meta name="keywords" content="Martin Miglio, Site, Software Engineer, Web Developer">"#, "keywords")
+    assert_contains(html, r#"<meta name="creator" content="Martin Miglio">"#, "creator")
+    assert_contains(html, r#"<link rel="icon" href="/favicon.ico?v1">"#, "favicon link")
+    assert_contains(html, r#"<link rel="preconnect" href="https://analytics.martinmiglio.dev">"#, "preconnect")
+    assert_contains(html, r#"<link rel="stylesheet" href="/assets/styles.css">"#, "stylesheet")
+    assert_contains(html, r#"<script type="module" src="/assets/client.js"></script>"#, "client module")
+    assert_not_contains(html, "og:locale", "no og:locale")
+    assert_not_contains(html, "theme-color", "no theme-color")
+    assert_not_contains(html, "color-scheme", "no color-scheme")
+    assert_not_contains(html, "@view-transition", "no view-transition style")
+    assert_not_contains(html, r#"name="robots""#, "no robots on home")
+}
+
+test "home head emits analytics scripts and JSON-LD only once" {
+    let html = sample_html(Page.Home)
+    assert_contains(html, r#"<script async src="https://analytics.martinmiglio.dev/script.js" data-website-id="6b71e8bb-208f-4cce-a1a7-10802153c6cc" data-domains="martinmiglio.dev,www.martinmiglio.dev"></script>"#, "analytics script")
+    assert_contains(html, r#"<script defer src="https://analytics.martinmiglio.dev/recorder.js" data-website-id="6b71e8bb-208f-4cce-a1a7-10802153c6cc" data-domains="martinmiglio.dev,www.martinmiglio.dev"></script>"#, "analytics recorder")
+    assert_contains(html, r#"<script type="application/ld+json">{"@context":"https://schema.org","@type":"VideoObject","name":"Martin Miglio — Product Engineer","description":"Animated introduction card: Martin Miglio, Product Engineer, beside seven green capsule columns.","thumbnailUrl":["https://example.test/opengraph.png?v2"],"uploadDate":"2026-12-08T00:00:00Z","duration":"PT3S","contentUrl":"https://example.test/og-video.mp4?v1","url":"https://example.test/","width":1200,"height":630}</script>"#, "json-ld exact")
+    assert_contains(html, r#""thumbnailUrl":["https://example.test/opengraph.png?v2"]"#, "thumbnail url")
+    assert_contains(html, r#""uploadDate":"2026-12-08T00:00:00Z""#, "upload date")
+    assert_contains(html, r#""duration":"PT3S""#, "duration")
+    assert_contains(html, r#""contentUrl":"https://example.test/og-video.mp4?v1""#, "content url")
+    assert_contains(html, r#""url":"https://example.test/""#, "json-ld url")
+    assert_count(html, "<script", 4, "script tags on home")
+    assert_count(html, "</script>", 4, "closing script tags on home")
+}
+
+test "about and CV heads use their own canonical URLs and omit JSON-LD" {
+    let about = sample_html(Page.About)
+    assert_contains(about, "<title>About | Martin Miglio</title>", "about title")
+    assert_contains(about, r#"<meta name="description" content="About Martin Miglio: a full-stack developer focused on building intuitive, reliable web applications with modern tooling.">"#, "about description")
+    assert_contains(about, r#"<link rel="canonical" href="https://example.test/about">"#, "about canonical")
+    assert_contains(about, r#"<meta property="og:url" content="https://example.test/about">"#, "about og url")
+    assert_contains(about, "analytics.martinmiglio.dev/script.js", "about analytics")
+    assert_not_contains(about, "application/ld+json", "about has no json-ld")
+    assert_not_contains(about, r#"name="robots""#, "about has no robots")
+
+    let cv = sample_html(Page.Cv)
+    assert_contains(cv, "<title>Experience | Martin Miglio</title>", "cv title")
+    assert_contains(cv, r#"<meta name="description" content="Martin Miglio&#39;s work experience, education, projects, and skills — the full CV of a full-stack developer.">"#, "cv description")
+    assert_contains(cv, r#"<link rel="canonical" href="https://example.test/cv">"#, "cv canonical")
+    assert_contains(cv, r#"<meta property="og:url" content="https://example.test/cv">"#, "cv og url")
+    assert_contains(cv, "analytics.martinmiglio.dev/recorder.js", "cv recorder")
+    assert_not_contains(cv, "application/ld+json", "cv has no json-ld")
+    assert_not_contains(cv, r#"name="robots""#, "cv has no robots")
+}
+
+test "404 head is noindex and omits canonical, JSON-LD and analytics" {
+    let html = sample_html(Page.NotFound)
+    assert_contains(html, "<title>Page Not Found | Martin Miglio</title>", "404 title")
+    assert_contains(html, r#"<meta name="description" content="Martin Miglio&#39;s Site">"#, "404 description")
+    assert_contains(html, r#"<meta property="og:title" content="Martin Miglio">"#, "404 og title")
+    assert_contains(html, r#"<meta property="og:description" content="Martin Miglio&#39;s Site">"#, "404 og description")
+    assert_contains(html, r#"<meta name="twitter:title" content="Martin Miglio">"#, "404 twitter title")
+    assert_contains(html, r#"<meta property="og:image" content="https://example.test/opengraph.png?v2">"#, "404 og image")
+    assert_contains(html, r#"<meta name="robots" content="noindex">"#, "404 robots noindex")
+    assert_not_contains(html, r#"<link rel="canonical""#, "404 no canonical")
+    assert_not_contains(html, r#"property="og:url""#, "404 no og:url")
+    assert_not_contains(html, "application/ld+json", "404 no json-ld")
+    assert_not_contains(html, "analytics.martinmiglio.dev/script.js", "404 no analytics script")
+    assert_not_contains(html, "analytics.martinmiglio.dev/recorder.js", "404 no analytics recorder")
+    assert_contains(html, r#"<link rel="stylesheet" href="/assets/styles.css">"#, "404 stylesheet")
+    assert_contains(html, r#"<link rel="icon" href="/favicon.ico?v1">"#, "404 favicon")
+    assert_contains(html, r#"<script type="module" src="/assets/client.js"></script>"#, "404 client module")
+}
+
+test "VideoObject JSON-LD matches the exact key order and values" {
+    let json = build_video_object_json(
+        "https://example.test/",
+        "https://example.test/opengraph.png?v2",
+        "https://example.test/og-video.mp4?v1",
+    )
+    let expected = r#"{"@context":"https://schema.org","@type":"VideoObject","name":"Martin Miglio — Product Engineer","description":"Animated introduction card: Martin Miglio, Product Engineer, beside seven green capsule columns.","thumbnailUrl":["https://example.test/opengraph.png?v2"],"uploadDate":"2026-12-08T00:00:00Z","duration":"PT3S","contentUrl":"https://example.test/og-video.mp4?v1","url":"https://example.test/","width":1200,"height":630}"#
+    std.test.assert_eq_str("video object json", json, expected)
+}
+
+test "hostile site origins are escaped in JSON-LD and head attributes" {
+    let hostile = "https://example.test/\"></script>\\\n\u{1}"
+    let html = render_html(Page.Home, hostile, "/assets/styles.css", "/assets/client.js", sample_data())
+    assert_contains(html, r##""url":"https://example.test/\"\u003e\u003c/script\u003e\\\n\u0001/""##, "json-ld escaped url")
+    assert_contains(html, "&lt;/script&gt;", "head attribute escaped")
+    assert_count(html, "</script>", 4, "no injected closing script tags")
+    assert_contains(html, r#"<meta property="og:image" content="https://example.test/&quot;&gt;&lt;/script&gt;"#, "og image escaped quote")
+}
+
+test "background renders seven capsule columns with exact tones and style variables" {
+    let home = sample_html(Page.Home)
+    assert_contains(home, r#"id="capsules-bg" class="pointer-events-none fixed inset-0 overflow-hidden -z-50" aria-hidden="true" data-nav-state="home""#, "home background")
+    assert_contains(home, r#"id="capsules-stage" class="capsules-stage absolute top-[-8%] right-[-8%] bottom-[-8%] left-[45%] flex gap-[1.5%] md:right-auto md:bottom-auto md:left-[40%] md:h-[116%] md:w-[76%]""#, "capsules stage")
+    assert_count(home, "data-tone=", 7, "capsule columns")
+    assert_count(home, "capsules-col hidden md:block", 4, "desktop-only columns")
+    assert_count(home, "capsules-pill capsules-pill--top", 7, "top pills")
+    assert_count(home, "capsules-pill capsules-pill--bottom", 7, "bottom pills")
+    assert_contains(home, r#"style="--column-index-desktop: 0; --column-index-mobile: -1; --setpoint: 0.28; --gap-size: 0.05""#, "column 0 style")
+    assert_contains(home, r#"style="--column-index-desktop: 1; --column-index-mobile: -1; --setpoint: 0.62; --gap-size: 0.07""#, "column 1 style")
+    assert_contains(home, r#"style="--column-index-desktop: 2; --column-index-mobile: -1; --setpoint: 0.38; --gap-size: 0.06""#, "column 2 style")
+    assert_contains(home, r#"style="--column-index-desktop: 3; --column-index-mobile: -1; --setpoint: 0.55; --gap-size: 0.08""#, "column 3 style")
+    assert_contains(home, r#"style="--column-index-desktop: 4; --column-index-mobile: 0; --setpoint: 0.42; --gap-size: 0.05""#, "column 4 style")
+    assert_contains(home, r#"style="--column-index-desktop: 5; --column-index-mobile: 1; --setpoint: 0.7; --gap-size: 0.07""#, "column 5 style")
+    assert_contains(home, r#"style="--column-index-desktop: 6; --column-index-mobile: 2; --setpoint: 0.33; --gap-size: 0.06""#, "column 6 style")
+    assert_count(home, "capsules-wash capsules-wash--desktop", 1, "desktop wash")
+    assert_count(home, "capsules-wash capsules-wash--mobile md:hidden", 1, "mobile wash")
+
+    let about = sample_html(Page.About)
+    assert_contains(about, r#"id="capsules-bg" class="pointer-events-none fixed inset-0 overflow-hidden -z-50 md:z-20" aria-hidden="true" data-nav-state="detail""#, "detail background")
+}
+
+test "home shell renders wordmark, nav, projects, contact menu, tagline and route content" {
+    let html = sample_html(Page.Home)
+    assert_contains(html, r#"id="home-left" class="flex w-1/2 cursor-default flex-col justify-center px-8 py-16 print:hidden""#, "home left pane")
+    assert_contains(html, r#"id="wordmark" aria-current="page" class="block w-fit""#, "home wordmark active")
+    assert_contains(html, r#"data-nav-link="/about" class="w-fit text-left font-bold text-2xl transition-colors duration-200 hover:text-theme-500 text-theme-700" data-umami-event="Home Bio Link Clicked">ABOUT</a>"#, "inactive about link")
+    assert_contains(html, r#"data-nav-link="/cv" class="w-fit text-left font-bold text-2xl transition-colors duration-200 hover:text-theme-500 text-theme-700" data-umami-event="Home CV Link Clicked">EXPERIENCE</a>"#, "inactive cv link")
+    assert_contains(html, r#"href="https://github.com/martinmiglio" target="_blank" rel="noopener noreferrer" class="inline-flex w-fit items-center gap-1 font-bold text-2xl text-theme-700 transition-colors duration-200 hover:text-theme-500" data-umami-event="Home Projects Link Clicked">PROJECTS<svg"#, "projects link")
+    assert_contains(html, r#"stroke-width="2.5" class="h-6 w-6 shrink-0"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>"#, "projects arrow")
+    assert_contains(html, r#"id="contact-menu" class="w-fit" data-state="closed""#, "contact menu")
+    assert_contains(html, r#"id="contact-toggle" type="button" aria-expanded="false" aria-controls="contact-content" class="w-fit font-bold text-2xl text-theme-700 transition-colors duration-200 hover:text-theme-500" data-umami-event="Home Contact Menu Toggled">CONTACT</button>"#, "contact toggle")
+    assert_contains(html, r#"id="contact-content" class="collapsible-content overflow-hidden" hidden>"#, "contact content hidden")
+    assert_contains(html, r#"<a href="mailto:contact@example.test" target="_blank" rel="noopener noreferrer" aria-label="Email mailto:contact@example.test" data-umami-event="Contact Menu Social Link Clicked: Email" class="flex w-fit items-center gap-3 font-medium text-lg text-theme-600 transition-colors duration-200 hover:text-theme-500"><svg"#, "email social link")
+    assert_contains(html, r#"<span>Email</span>"#, "email label")
+    assert_contains(html, r#"<p class="max-w-sm text-sm text-theme-600">Full-stack developer building intuitive web applications</p>"#, "tagline")
+    assert_contains(html, r#"id="reading-main" tabindex="-1" class="h-full outline-none [&amp;::-webkit-scrollbar]:w-1.5 [&amp;::-webkit-scrollbar-thumb]:rounded-full [&amp;::-webkit-scrollbar-thumb]:bg-theme-300 [&amp;::-webkit-scrollbar-track]:bg-transparent md:h-full md:overflow-y-auto""#, "reading main")
+    assert_contains(html, r#"id="route-content" data-route="/" class="route-content min-h-full"></div>"#, "empty home route content")
+}
+
+test "contact menu renders social links in data order with exact icons" {
+    let html = sample_html(Page.Home)
+    let email_pos = html.find("Contact Menu Social Link Clicked: Email") ?? 0u64
+    let linkedin_pos = html.find("Contact Menu Social Link Clicked: LinkedIn") ?? 0u64
+    let instagram_pos = html.find("Contact Menu Social Link Clicked: Instagram") ?? 0u64
+    let bluesky_pos = html.find("Contact Menu Social Link Clicked: Bluesky") ?? 0u64
+    assert email_pos > 0u64 && linkedin_pos > email_pos && instagram_pos > linkedin_pos && bluesky_pos > instagram_pos
+    assert_contains(html, r#"aria-label="LinkedIn https://linkedin.example/in/x""#, "linkedin aria label")
+    assert_contains(html, r#"aria-label="Instagram https://instagram.example/x""#, "instagram aria label")
+    assert_contains(html, r#"aria-label="Bluesky https://bsky.example/x""#, "bluesky aria label")
+    assert_contains(html, r#"<span>LinkedIn</span>"#, "linkedin label")
+    assert_contains(html, r#"<span>Instagram</span>"#, "instagram label")
+    assert_contains(html, r#"<span>Bluesky</span>"#, "bluesky label")
+    assert_contains(html, r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2" class="h-5 w-5 shrink-0"><path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/></svg>"#, "mail icon")
+    assert_contains(html, r#"<svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" fill="currentColor" class="h-5 w-5 shrink-0"><path d="M4.98 3.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5Z"#, "linkedin icon")
+    assert_contains(html, r#"<svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class="h-5 w-5 shrink-0"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.2" cy="6.8" r="0.6" fill="currentColor" stroke="none"/></svg>"#, "instagram icon")
+    assert_contains(html, r#"<svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" fill="currentColor" class="h-5 w-5 shrink-0"><path d="M12 10.8"#, "bluesky icon")
+}
+
+test "about page renders detail shell, sticky back, profile and escaped summary" {
+    let html = sample_html(Page.About)
+    assert_contains(html, r#"id="home-left" class="hidden w-1/2 cursor-default flex-col justify-center px-8 py-16 print:hidden h-full md:flex md:h-dvh md:justify-start""#, "detail home-left")
+    assert_not_contains(html, r#"id="wordmark" aria-current"#, "wordmark not current")
+    assert_contains(html, r#"data-nav-link="/about" aria-current="page" class="w-fit text-left font-bold text-2xl transition-colors duration-200 hover:text-theme-500 text-theme-500" data-umami-event="Home Bio Link Clicked">ABOUT</a>"#, "about nav active")
+    assert_contains(html, r#"data-nav-link="/cv" class="w-fit text-left font-bold text-2xl transition-colors duration-200 hover:text-theme-500 text-theme-700" data-umami-event="Home CV Link Clicked">EXPERIENCE</a>"#, "cv nav inactive")
+    assert_contains(html, r#"class="sticky top-0 z-20 -mx-6 -mt-4 mb-6 flex h-14 items-center bg-theme-50 pr-4 pl-6"#, "sticky back container")
+    assert_contains(html, r#"data-nav-link="/" data-nav-replace="true" data-umami-event="Back to Home Clicked" aria-label="Back to Home" class="pebble group"#, "sticky back link")
+    assert_contains(html, r#"stroke-width="2.25" class="h-5 w-5 shrink-0 text-theme-700 transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:-translate-x-[1px] group-focus-visible:-translate-x-[1px]"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>"#, "back arrow")
+    assert_contains(html, r#"<h1 class="font-bold text-2xl text-theme-800 tracking-tight max-md:mb-6 sm:text-3xl md:sr-only">ABOUT</h1>"#, "about heading")
+    assert_contains(html, r#"<h2 class="mb-2 font-bold text-2xl text-theme-800">Martin Miglio</h2>"#, "about name")
+    assert_contains(html, r#"href="https://maps.example/mi" class="inline-flex gap-x-1.5 align-baseline leading-none transition-colors duration-200 hover:text-theme-500" target="_blank" rel="noopener noreferrer"><svg"#, "location link")
+    assert_contains(html, r#"</svg>Michigan, USA</a>"#, "location text")
+    assert_contains(html, r#"<p class="text-lg text-theme-700 leading-relaxed">Builds &amp; ships &lt;web&gt; apps.</p>"#, "escaped summary")
+    assert_contains(html, r#"id="route-content" data-route="/about" class="route-content min-h-full">"#, "about route content")
+}
+
+test "CV page renders grouped work, education, skills, projects and sticky download" {
+    let html = sample_html(Page.Cv)
+    assert_contains(html, r#"id="route-content" data-route="/cv" class="route-content min-h-full">"#, "cv route content")
+    assert_contains(html, r#"<h1 class="font-bold text-2xl text-theme-800 tracking-tight max-md:mb-6 sm:text-3xl md:sr-only">EXPERIENCE</h1>"#, "cv heading")
+    assert_contains(html, r#"data-umami-event="CV Company - Vitable Health Link Clicked">Vitable Health</a>"#, "vitable company link")
+    assert_contains(html, r#"<span class="font-semibold text-theme-700">Product Engineer II</span>"#, "grouped role II")
+    assert_contains(html, r#"<span class="font-semibold text-theme-700">Product Engineer I</span>"#, "grouped role I")
+    assert_contains(html, "October 2026 - Present", "present date range")
+    assert_contains(html, "April 2025 - September 2026", "month date range")
+    assert_contains(html, r#"<li>Shipped &amp; shipped &lt;fast&gt;</li>"#, "escaped highlight")
+    assert_count(html, ">Full-time</div>", 1, "badges deduped in group card")
+    assert_contains(html, ">Remote</div>", "remote badge")
+    assert_contains(html, ">AI</div>", "ai badge")
+    assert_contains(html, ">Contract</div>", "contract badge")
+    assert_contains(html, ">Part-time</div>", "part-time badge")
+    assert_contains(html, r#"data-umami-event="CV Company - Revv Link Clicked">Revv</a>"#, "revv company link")
+    assert_contains(html, r#"<h4 class="font-semibold text-lg text-theme-700">Web Developer</h4>"#, "single role title")
+    assert_contains(html, r#"<h4 class="font-semibold text-lg text-theme-700">Advisor</h4>"#, "advisor role title")
+    assert_contains(html, r#"<h3 class="font-bold text-theme-800 leading-none">Kettering University</h3>"#, "education school")
+    assert_contains(html, "2018 - 2023", "education dates")
+    assert_contains(html, r#"<div class="px-0 pt-2 pb-6 font-medium text-lg text-theme-600">Bachelor&#39;s Degree in Computer Science</div>"#, "education degree")
+    assert_contains(html, r#"<dt class="font-semibold text-theme-800 sm:min-w-28">Languages</dt>"#, "skill label")
+    assert_contains(html, r#"<dd class="text-theme-600">TypeScript, Python</dd>"#, "skill details")
+    assert_contains(html, r#"data-umami-event="CV Project - sample.fit Link Clicked">sample.fit</a>"#, "project link")
+    assert_contains(html, ">Side Project</div>", "project badge")
+    assert_contains(html, r#"<div class="px-0 pt-2 pb-6 text-theme-600 leading-relaxed">Music sample library &lt;3</div>"#, "project description")
+    assert_contains(html, r#"href="/resume.pdf" download="Martin_Miglio_Resume.pdf" data-umami-event="Resume Downloaded" aria-label="Download Resume" class="pebble pointer-events-auto group"#, "sticky download link")
+    assert_contains(html, r#"stroke-width="2.25" class="h-5 w-5 shrink-0 text-theme-700 transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-y-[1px] group-focus-visible:translate-y-[1px]"><path d="M12 15V3"/>"#, "download icon")
+}
+
+test "404 page renders home-state background and center block without the shell" {
+    let html = sample_html(Page.NotFound)
+    assert_contains(html, r#"id="capsules-bg" class="pointer-events-none fixed inset-0 overflow-hidden -z-50" aria-hidden="true" data-nav-state="home""#, "404 background home state")
+    assert_contains(html, r#"<div class="flex grow flex-col items-center justify-center"><h1 class="text-center text-9xl">404</h1><h2 class="text-center text-4xl">Page Not Found</h2><p class="m-8 text-center opacity-70"><a href="/" class="text-theme-500 hover:underline" data-umami-event="Home Link Clicked">go home</a></p></div>"#, "404 block")
+    assert_not_contains(html, r#"id="home-left""#, "404 no shell")
+    assert_not_contains(html, r#"id="contact-menu""#, "404 no contact menu")
+    assert_not_contains(html, r#"id="route-content""#, "404 no route content")
+    assert_contains(html, r#"<body class="bg-theme-50 font-sans antialiased">"#, "404 body class")
+    assert_contains(html, r#"<script type="module" src="/assets/client.js"></script>"#, "404 client module")
+}
+
+test "hostile content text is escaped and unsafe links are omitted" {
+    let data = hostile_data()
+    let home = render_html(Page.Home, "https://example.test", "/assets/styles.css", "/assets/client.js", data)
+    assert_contains(home, r#"aria-label="Bad &lt;Social&gt; javascript:alert(4)""#, "escaped aria label")
+    assert_contains(home, r#"<span>Bad &lt;Social&gt;</span>"#, "escaped social label")
+    assert_contains(home, "href=\"mailto:test@example.test\"", "safe social link kept")
+    assert_not_contains(home, "href=\"javascript:", "no javascript href on home")
+    assert_not_contains(home, "<script>alert(1)</script>", "no raw script in text")
+
+    let about = render_html(Page.About, "https://example.test", "/assets/styles.css", "/assets/client.js", data)
+    assert_contains(about, "Evil &lt;script&gt;alert(1)&lt;/script&gt; &amp; Co", "escaped name")
+    assert_contains(about, "Summary &lt;b&gt;&amp;&lt;/b&gt;", "escaped summary")
+    assert_contains(about, "Nowhere &quot;quoted&quot;", "escaped location")
+    assert_not_contains(about, "href=\"javascript:", "no javascript href on about")
+    assert_not_contains(about, "<script>alert(1)</script>", "no raw script in about text")
+
+    let cv = render_html(Page.Cv, "https://example.test", "/assets/styles.css", "/assets/client.js", data)
+    assert_contains(cv, "&lt;Company&gt;", "escaped company")
+    assert_contains(cv, "&lt;Role&gt;", "escaped role")
+    assert_contains(cv, "Bad &lt;badge&gt;", "escaped badge")
+    assert_contains(cv, "Hi &lt;there&gt;", "escaped highlight")
+    assert_contains(cv, "&lt;School&gt;", "escaped school")
+    assert_contains(cv, "A &amp; B", "escaped degree")
+    assert_contains(cv, "&lt;Label&gt;", "escaped skill label")
+    assert_contains(cv, "Details &amp; more", "escaped skill details")
+    assert_contains(cv, "&lt;Project&gt;", "escaped project title")
+    assert_contains(cv, "&lt;Tech&gt;", "escaped tech")
+    assert_contains(cv, "Desc &lt;i&gt;x&lt;/i&gt;", "escaped description")
+    assert_not_contains(cv, "href=\"javascript:", "no javascript href on cv")
+    assert_not_contains(cv, "href=\"data:", "no data href on cv")
+}
+
+test "icons match exact SVG markup for every social and control glyph" {
+    std.test.assert_eq_str("arrow up right", arrow_up_right_svg("h-6 w-6 shrink-0", "2.5"), r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2.5" class="h-6 w-6 shrink-0"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>"#)
+    std.test.assert_eq_str("arrow left", arrow_left_svg("c1", "2.25"), r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2.25" class="c1"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>"#)
+    std.test.assert_eq_str("download", download_svg("c2", "2.25"), r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2.25" class="c2"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg>"#)
+    std.test.assert_eq_str("globe", globe_svg("c3"), r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2" class="c3"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>"#)
+    std.test.assert_eq_str("mail svg", mail_svg("c4"), r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2" class="c4"><path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/></svg>"#)
+    assert social_icon_svg("linkedin", "c5").is_some()
+    assert social_icon_svg("instagram", "c5").is_some()
+    assert social_icon_svg("bluesky", "c5").is_some()
+    assert social_icon_svg("mastodon", "c5").is_none()
+    assert social_icon_svg("", "c5").is_none()
+}
+
+test "Document flags mark 404 as out of sitemap and keep pages Tier 0 static" {
+    let home = build_document(Page.Home, "https://example.test", "/assets/styles.css", "/assets/client.js", sample_data())
+    assert home.tier is web.Tier.Static
+    assert home.in_sitemap
+    assert home.body_class == "bg-theme-50 font-sans antialiased"
+    assert home.html_class == ""
+    let html = home.render()
+    assert_not_contains(html, "/blood-dom.js", "no blood-dom runtime")
+    assert_not_contains(html, "data-b=\"", "no hydration markers")
+
+    let not_found = build_document(Page.NotFound, "https://example.test", "/assets/styles.css", "/assets/client.js", sample_data())
+    assert not_found.tier is web.Tier.Static
+    assert !not_found.in_sitemap
+    assert not_found.body_class == "bg-theme-50 font-sans antialiased"
+}
+
+test "site build emits pages, hashed assets, public files, sitemap, robots and manifest" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all(".build")?
+        std.sys.Fs.make_dir_all("public/nested")?
+        std.sys.Fs.write(".build/index.css", std.bytes.of_str("body{margin:0}"))?
+        std.sys.Fs.write(".build/client.js", std.bytes.of_str("export const boot = true;"))?
+        std.sys.Fs.write("public/nested/hello.txt", std.bytes.of_str("hi"))?
+
+        let site = web_build.Site.new("dist/client")
+        site.origin = "https://example.test"
+        site.public_dir = "public"
+        site.runtime_file = ""
+        site.emit_sitemap = true
+        site.emit_robots = true
+        site.emit_cf_headers = false
+        site.emit_manifest = true
+        site.manifest_path = ".build/build-manifest.json"
+
+        let css_url = site.add_asset("styles.css", ".build/index.css")?
+        let client_url = site.add_asset("client.js", ".build/client.js")?
+        add_site_pages(mut site, "https://example.test", css_url, client_url, sample_data())
+        let rep = site.build()?
+
+        assert !rep.runtime_emitted
+        assert rep.runtime_bytes == 0u64
+        assert rep.assets_written == 2u64
+        assert rep.public_files_copied == 1u64
+        assert rep.pages.len() == 4u64
+        assert std.sys.Fs.exists("dist/client/index.html")?
+        assert std.sys.Fs.exists("dist/client/about/index.html")?
+        assert std.sys.Fs.exists("dist/client/cv/index.html")?
+        assert std.sys.Fs.exists("dist/client/404.html")?
+        assert std.sys.Fs.exists("dist/client/nested/hello.txt")?
+        assert !std.sys.Fs.exists("dist/client/_headers")?
+        assert !std.sys.Fs.exists("dist/client/build-manifest.json")?
+        assert !std.sys.Fs.exists("dist/client/assets/blood-dom.js")?
+        assert css_url.starts_with("/assets/styles.") && css_url.ends_with(".css")
+        assert client_url.starts_with("/assets/client.") && client_url.ends_with(".js")
+
+        let home = std.sys.Fs.read_text("dist/client/index.html")?
+        assert home.contains(css_url)
+        assert home.contains(client_url)
+        assert home.contains("<title>Martin Miglio — Full-Stack Developer</title>")
+        assert !home.contains("_headers")
+
+        let not_found = std.sys.Fs.read_text("dist/client/404.html")?
+        assert not_found.contains("<title>Page Not Found | Martin Miglio</title>")
+        assert not_found.contains(r#"<meta name="robots" content="noindex">"#)
+        assert !not_found.contains("data-website-id")
+
+        let sitemap = std.sys.Fs.read_text("dist/client/sitemap.xml")?
+        assert sitemap.contains("<loc>https://example.test/</loc>")
+        assert sitemap.contains("<loc>https://example.test/about</loc>")
+        assert sitemap.contains("<loc>https://example.test/cv</loc>")
+        assert !sitemap.contains("404")
+        assert count_occurrences(sitemap, "<loc>") == 3u64
+
+        let robots = std.sys.Fs.read_text("dist/client/robots.txt")?
+        assert robots.contains("User-agent: *")
+        assert robots.contains("Allow: /")
+        assert robots.contains("Sitemap: https://example.test/sitemap.xml")
+
+        let manifest = std.sys.Fs.read_text(".build/build-manifest.json")?
+        assert manifest.contains("\"styles.css\": \"$css_url\"")
+        assert manifest.contains("\"client.js\": \"$client_url\"")
+        assert manifest.contains("\"runtime\": \"\"")
+        assert manifest.contains("\"route\":\"/\"")
+        assert manifest.contains("\"route\":\"/about\"")
+        assert manifest.contains("\"route\":\"/cv\"")
+        assert manifest.contains("\"route\":\"/404.html\"")
+    }
+}

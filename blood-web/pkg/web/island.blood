@@ -1,0 +1,75 @@
+/// Reusable `std.Storable` host wrapper for freestanding `wasm32` islands and SPAs.
+/// Keeps `State`, keyed `Reconciler<Msg>`, reusable `OpBuf`, and `Cmds<Msg>` in one box
+/// with retry-safe `flush` (so growing the JS output buffer never re-runs `on`).
+namespace web
+
+pub struct IslandHost<State, Msg> {
+    pub state: State
+    pub rec: Reconciler<Msg>
+    pub ops: OpBuf
+    pub cmds: Cmds<Msg>
+}
+
+pub fn IslandHost.new<State, Msg>(move state: State) -> IslandHost<State, Msg> {
+    IslandHost {
+        state: move state,
+        rec: Reconciler.new<Msg>(),
+        ops: OpBuf.new(),
+        cmds: Cmds.new<Msg>(),
+    }
+}
+
+pub fn IslandHost.mount<State, Msg>(mut h: IslandHost<State, Msg>, move v: View<Msg>, mut out: [u8]) -> u32 {
+    h.ops.clear()
+    h.rec.mount(move v, mut h.ops)
+    h.cmds.emit_into(mut h.ops)
+    h.clear_effects()
+    h.ops.write_into(mut out)
+}
+
+pub fn IslandHost.resume<State, Msg>(mut h: IslandHost<State, Msg>, move v: View<Msg>, mut out: [u8]) -> u32 {
+    h.ops.clear()
+    h.rec.resume(move v, mut h.ops)
+    h.cmds.emit_into(mut h.ops)
+    h.clear_effects()
+    h.ops.write_into(mut out)
+}
+
+pub fn IslandHost.commit<State, Msg>(mut h: IslandHost<State, Msg>, move next: View<Msg>, mut out: [u8]) -> u32 {
+    h.ops.clear()
+    h.rec.update(move next, mut h.ops)
+    h.cmds.emit_into(mut h.ops)
+    h.clear_effects()
+    h.ops.write_into(mut out)
+}
+
+/// Emits only the queued host commands and event-control ops without reconciling the DOM.
+pub fn IslandHost.emit_cmds_only<State, Msg>(mut h: IslandHost<State, Msg>, mut out: [u8]) -> u32 {
+    h.ops.clear()
+    h.cmds.emit_into(mut h.ops)
+    h.clear_effects()
+    h.ops.write_into(mut out)
+}
+
+/// Moves the queued follow-up messages out of the host so islands can drain them in a loop.
+pub fn IslandHost.take_queued<State, Msg: std.Storable>(mut h: IslandHost<State, Msg>) -> Vec<Msg> {
+    std.mem.replace(mut h.cmds.queued, [])
+}
+
+priv fn IslandHost.clear_effects<State, Msg>(mut h: IslandHost<State, Msg>) {
+    h.cmds.host.clear()
+    h.cmds.prevent_def = false
+    h.cmds.stop_prop = false
+}
+
+/// Copies the last encoded `BWOP` batch into a newly grown caller buffer without re-running `on`.
+pub fn IslandHost.flush<State, Msg>(h: IslandHost<State, Msg>, mut out: [u8]) -> u32 {
+    h.ops.write_into(mut out)
+}
+
+pub fn IslandHost.binding_at<State, Msg: Copy>(h: IslandHost<State, Msg>, slot: u32) -> Option<(Msg, u8)> {
+    let idx = slot.to_u64()
+    if idx >= h.rec.current.bindings.len() { return .None }
+    let b = h.rec.current.bindings[idx]
+    .Some((b.msg, b.kind))
+}

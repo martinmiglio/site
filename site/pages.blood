@@ -1,0 +1,262 @@
+/// Document/head/SEO assembly for the four static pages: home, about, CV and
+/// 404. Mirrors the #641 head metadata, analytics scripts, JSON-LD and shell.
+namespace site
+
+@derive(Copy, Eq)
+priv enum Page {
+    Home,
+    About,
+    Cv,
+    NotFound,
+}
+
+priv const ROOT_TITLE: str = "Martin Miglio"
+priv const ROOT_DESCRIPTION: str = "Martin Miglio's Site"
+
+priv const TITLE_HOME: str = "Martin Miglio — Full-Stack Developer"
+priv const TITLE_ABOUT: str = "About | Martin Miglio"
+priv const TITLE_CV: str = "Experience | Martin Miglio"
+priv const TITLE_NOT_FOUND: str = "Page Not Found | Martin Miglio"
+
+priv const DESC_HOME: str = "Martin Miglio is a full-stack developer building intuitive web applications. Explore his background, experience, and selected projects."
+priv const DESC_ABOUT: str = "About Martin Miglio: a full-stack developer focused on building intuitive, reliable web applications with modern tooling."
+priv const DESC_CV: str = "Martin Miglio's work experience, education, projects, and skills — the full CV of a full-stack developer."
+
+priv const OG_IMAGE_PATH: str = "/opengraph.png?v2"
+priv const OG_VIDEO_PATH: str = "/og-video.mp4?v1"
+priv const OG_IMAGE_ALT: str = "Martin Miglio, Product Engineer, beside seven green capsule columns"
+
+priv const KEYWORDS: str = "Martin Miglio, Site, Software Engineer, Web Developer"
+priv const CREATOR: str = "Martin Miglio"
+
+priv const VIDEO_OBJECT_NAME: str = "Martin Miglio — Product Engineer"
+priv const VIDEO_OBJECT_DESCRIPTION: str = "Animated introduction card: Martin Miglio, Product Engineer, beside seven green capsule columns."
+priv const VIDEO_OBJECT_UPLOAD_DATE: str = "2026-12-08T00:00:00Z"
+priv const VIDEO_OBJECT_DURATION: str = "PT3S"
+priv const VIDEO_OBJECT_WIDTH: u64 = 1200
+priv const VIDEO_OBJECT_HEIGHT: u64 = 630
+
+priv const ANALYTICS_SCRIPT_ASYNC: str = "<script async src=\"https://analytics.martinmiglio.dev/script.js\" data-website-id=\"6b71e8bb-208f-4cce-a1a7-10802153c6cc\" data-domains=\"martinmiglio.dev,www.martinmiglio.dev\"></script>"
+priv const ANALYTICS_SCRIPT_DEFER: str = "<script defer src=\"https://analytics.martinmiglio.dev/recorder.js\" data-website-id=\"6b71e8bb-208f-4cce-a1a7-10802153c6cc\" data-domains=\"martinmiglio.dev,www.martinmiglio.dev\"></script>"
+
+priv struct PageMeta {
+    priv path: str
+    priv title: str
+    priv description: str
+    priv og_title: str
+    priv og_description: str
+    priv is_not_found: bool
+    priv is_home: bool
+    priv is_detail: bool
+}
+
+priv fn page_meta(page: Page) -> PageMeta {
+    match page {
+        Page.Home => PageMeta {
+            path: "/",
+            title: TITLE_HOME,
+            description: DESC_HOME,
+            og_title: TITLE_HOME,
+            og_description: DESC_HOME,
+            is_not_found: false,
+            is_home: true,
+            is_detail: false,
+        },
+        Page.About => PageMeta {
+            path: "/about",
+            title: TITLE_ABOUT,
+            description: DESC_ABOUT,
+            og_title: TITLE_ABOUT,
+            og_description: DESC_ABOUT,
+            is_not_found: false,
+            is_home: false,
+            is_detail: true,
+        },
+        Page.Cv => PageMeta {
+            path: "/cv",
+            title: TITLE_CV,
+            description: DESC_CV,
+            og_title: TITLE_CV,
+            og_description: DESC_CV,
+            is_not_found: false,
+            is_home: false,
+            is_detail: true,
+        },
+        Page.NotFound => PageMeta {
+            path: "/404.html",
+            title: TITLE_NOT_FOUND,
+            description: ROOT_DESCRIPTION,
+            og_title: ROOT_TITLE,
+            og_description: ROOT_DESCRIPTION,
+            is_not_found: true,
+            is_home: false,
+            is_detail: false,
+        },
+    }
+}
+
+/// Writes `value` as a JSON string literal. Escapes quotes, backslashes, control
+/// characters and `<` so JSON-LD cannot close its surrounding `<script>`.
+priv fn push_json_string(mut out: str, value: str) {
+    let n: u64 = value.len()
+    let run: u64 = 0
+    std.text.push(mut out, "\"")
+    for i in 0..n {
+        let c: u8 = value.byte(i)
+        if c == '"' || c == '\\' || c == '\n' || c == '\r' || c == '\t' || c == '<' || c < 32 {
+            if i > run {
+                std.text.push(mut out, value[run..i])
+            }
+            if c == '"' {
+                std.text.push(mut out, "\\\"")
+            } else if c == '\\' {
+                std.text.push(mut out, "\\\\")
+            } else if c == '\n' {
+                std.text.push(mut out, "\\n")
+            } else if c == '\r' {
+                std.text.push(mut out, "\\r")
+            } else if c == '\t' {
+                std.text.push(mut out, "\\t")
+            } else if c == '<' {
+                std.text.push(mut out, "\\u003c")
+            } else {
+                std.text.push(mut out, "\\u00")
+                let hi: u64 = c.to_u64() >> 4
+                let lo: u64 = c.to_u64() & 15
+                std.text.push_scalar(mut out, std.enc.hex_digit_lower(hi).to_u32())
+                std.text.push_scalar(mut out, std.enc.hex_digit_lower(lo).to_u32())
+            }
+            run = i + 1
+        }
+    }
+    if run < n {
+        std.text.push(mut out, value[run..n])
+    }
+    std.text.push(mut out, "\"")
+}
+
+priv fn build_video_object_json(page_url: str, image_url: str, video_url: str) -> str {
+    let json: str = std.text.with_capacity(512)
+    std.text.push(mut json, "{\"@context\":\"")
+    std.text.push(mut json, "https://schema.org")
+    std.text.push(mut json, "\",\"@type\":\"")
+    std.text.push(mut json, "VideoObject")
+    std.text.push(mut json, "\",\"name\":")
+    push_json_string(mut json, VIDEO_OBJECT_NAME)
+    std.text.push(mut json, ",\"description\":")
+    push_json_string(mut json, VIDEO_OBJECT_DESCRIPTION)
+    std.text.push(mut json, ",\"thumbnailUrl\":[")
+    push_json_string(mut json, image_url)
+    std.text.push(mut json, "],\"uploadDate\":\"")
+    std.text.push(mut json, VIDEO_OBJECT_UPLOAD_DATE)
+    std.text.push(mut json, "\",\"duration\":\"")
+    std.text.push(mut json, VIDEO_OBJECT_DURATION)
+    std.text.push(mut json, "\",\"contentUrl\":")
+    push_json_string(mut json, video_url)
+    std.text.push(mut json, ",\"url\":")
+    push_json_string(mut json, page_url)
+    std.text.push(mut json, ",\"width\":")
+    std.text.push_u64(mut json, VIDEO_OBJECT_WIDTH)
+    std.text.push(mut json, ",\"height\":")
+    std.text.push_u64(mut json, VIDEO_OBJECT_HEIGHT)
+    std.text.push(mut json, "}")
+    json
+}
+
+priv fn join_origin(origin: str, path: str) -> str {
+    let out = std.text.with_capacity(origin.len() + path.len())
+    std.text.push(mut out, origin)
+    std.text.push(mut out, path)
+    out
+}
+
+priv fn build_head(page: Page, origin: str, css_url: str, client_url: str) -> web.Head {
+    let meta = page_meta(page)
+    let page_url = if meta.is_not_found {
+        ""
+    } else {
+        join_origin(origin, meta.path)
+    }
+    let image_url = join_origin(origin, OG_IMAGE_PATH)
+    let video_url = join_origin(origin, OG_VIDEO_PATH)
+
+    let h = web.Head.new(meta.title)
+    h.description = meta.description.clone()
+    h.view_transitions = false
+    h.theme_init = false
+    h.color_scheme = ""
+    h.theme_color = ""
+    h.robots = if meta.is_not_found { "noindex" } else { "" }
+    h.canonical = if meta.is_not_found { "" } else { page_url.clone() }
+
+    h.og = web.OgMeta {
+        title: meta.og_title.clone(),
+        description: meta.og_description.clone(),
+        kind: "video.other",
+        site_name: "Martin Miglio",
+        locale: "",
+        url: if meta.is_not_found { "" } else { page_url.clone() },
+        image: image_url.clone(),
+        image_type: "image/png",
+        image_width: "1200",
+        image_height: "630",
+        image_alt: OG_IMAGE_ALT,
+    }
+    h.twitter = web.TwitterMeta {
+        card: "summary_large_image",
+        site: "",
+        title: meta.og_title.clone(),
+        description: meta.og_description.clone(),
+        image: image_url.clone(),
+        image_alt: OG_IMAGE_ALT,
+    }
+
+    h.meta_prop("og:video", video_url.clone())
+    h.meta_prop("og:video:url", video_url.clone())
+    h.meta_prop("og:video:secure_url", video_url.clone())
+    h.meta_prop("og:video:type", "video/mp4")
+    h.meta_prop("og:video:width", "1200")
+    h.meta_prop("og:video:height", "630")
+
+    h.meta("keywords", KEYWORDS)
+    h.meta("creator", CREATOR)
+
+    h.links.push(web.LinkTag { rel: "icon", href: "/favicon.ico?v1" })
+    h.links.push(web.LinkTag { rel: "preconnect", href: "https://analytics.martinmiglio.dev" })
+    if !css_url.is_empty() {
+        h.stylesheet(css_url)
+    }
+    if meta.is_home {
+        h.add_json_ld(build_video_object_json(page_url, image_url, video_url))
+    }
+    if !meta.is_not_found {
+        h.add_raw_head(ANALYTICS_SCRIPT_ASYNC)
+        h.add_raw_head(ANALYTICS_SCRIPT_DEFER)
+    }
+    if !client_url.is_empty() {
+        h.module_script(client_url)
+    }
+    h
+}
+
+priv fn build_document(
+    page: Page,
+    origin: str,
+    css_url: str,
+    client_url: str,
+    data: SiteData,
+) -> web.Document {
+    let meta = page_meta(page)
+    let h = build_head(page, origin, css_url, client_url)
+    let v = web.View.new<web.NoMsg>()
+    draw_background(meta.is_detail, mut v)
+    if meta.is_not_found {
+        draw_not_found(mut v)
+    } else {
+        draw_home_layout(page, meta.path, data, mut v)
+    }
+    let d = web.Document.from_view(move h, v)
+    d.body_class = "bg-theme-50 font-sans antialiased"
+    d.in_sitemap = !meta.is_not_found
+    d
+}

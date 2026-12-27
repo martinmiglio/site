@@ -10,10 +10,14 @@
   },
   "ignorePatterns": [
     "**/dist",
+    "**/.build/**",
     "**/node_modules",
-    "**/src/routeTree.gen.ts",
-    "**/.output",
-    "**/.tanstack",
-    "**/.nitro"
+    "**/src/blood-site/golden/**",
+    "**/blood-web/**",
+    "**/site/**",
+    "**/resume/output/**",
+    "**/resume/.venv/**",
+    "**/.alchemy/**",
+    "**/.output"
   ]
 }

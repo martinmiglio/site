@@ -13,12 +13,16 @@
   "bracketSpacing": true,
   "ignorePatterns": [
     "**/dist",
+    "**/.build/**",
     "**/node_modules",
-    "**/src/routeTree.gen.ts",
     "**/src/assets/index.css",
+    "**/src/blood-site/golden/**",
+    "**/blood-web/**",
+    "**/site/**",
+    "**/resume/output/**",
+    "**/resume/.venv/**",
+    "**/.alchemy/**",
     "**/.output",
-    "**/.tanstack",
-    "**/.nitro",
     "**/bun.lockb"
   ]
 }

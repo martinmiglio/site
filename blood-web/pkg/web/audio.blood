@@ -1,0 +1,294 @@
+/// `BWAU` v1 — compact binary coarse-buffer PCM Web Audio command buffer
+/// applied by `js/blood-audio.js` through the `OP_CMD`/`CMD_AUDIO` capability hook.
+///
+/// Frame layout (little-endian):
+///   0..4   magic   "BWAU" (0x42, 0x57, 0x41, 0x55)
+///   4..6   version u16 (1)
+///   6..8   flags   u16 (0)
+///   8..12  ops_len u32
+///   12..16 data_len u32
+///   16..   ops bytes (1-byte opcode + LEB128 operands, raw f32 LE)
+///   ...    data arena (raw interleaved f32 PCM samples, 4 bytes each)
+namespace web
+
+pub const AUD_MAGIC: u32 = 0x55415742u32
+pub const AUD_VERSION: u16 = 1u16
+pub const AUD_SAMPLE_RATE: f32 = 48000.0
+
+pub const AUD_OP_UNLOCK: u8 = 1u8
+pub const AUD_OP_SET_MUTED: u8 = 2u8
+pub const AUD_OP_SET_MASTER_GAIN: u8 = 3u8
+pub const AUD_OP_LOAD_PCM: u8 = 4u8
+pub const AUD_OP_PLAY: u8 = 5u8
+pub const AUD_OP_STOP: u8 = 6u8
+pub const AUD_OP_SET_VOICE_GAIN: u8 = 7u8
+pub const AUD_OP_SET_VOICE_RATE: u8 = 8u8
+pub const AUD_OP_UNLOAD: u8 = 9u8
+pub const AUD_OP_LOAD_URL: u8 = 10u8
+pub const AUD_OP_WORKLET_START: u8 = 11u8
+pub const AUD_OP_WORKLET_CMD: u8 = 12u8
+
+/// Reusable batch encoder for `BWAU` v1 frames.
+pub struct AudioBuf {
+    priv ops: std.bytes.Bytes
+    priv data: std.bytes.Bytes
+    pub count: u32
+}
+
+pub fn AudioBuf.new() -> AudioBuf {
+    AudioBuf {
+        ops: std.bytes.Bytes.new(),
+        data: std.bytes.Bytes.new(),
+        count: 0u32,
+    }
+}
+
+pub fn AudioBuf.clear(mut b: AudioBuf) {
+    b.ops.clear()
+    b.data.clear()
+    b.count = 0u32
+}
+
+pub fn AudioBuf.is_empty(b: AudioBuf) -> bool { b.count == 0u32 }
+
+pub fn AudioBuf.encoded_len(b: AudioBuf) -> u64 {
+    16u64 + b.ops.len() + b.data.len()
+}
+
+/// Returns an owned `Vec<u8>` containing the framed `BWAU` v1 batch.
+pub fn AudioBuf.to_vec(b: AudioBuf) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(b.encoded_len())
+    out.push_byte(0x42u8)
+    out.push_byte(0x57u8)
+    out.push_byte(0x41u8)
+    out.push_byte(0x55u8)
+    out.push_u16_le(AUD_VERSION)
+    out.push_u16_le(0u16)
+    out.push_u32_le(b.ops.len().to_u32())
+    out.push_u32_le(b.data.len().to_u32())
+    out.push_bytes(b.ops.view_of())
+    out.push_bytes(b.data.view_of())
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn aud_var(mut b: AudioBuf, val: u32) {
+    let v: u32 = val
+    while v >= 128u32 {
+        b.ops.push_byte(((v & 127u32) | 128u32).to_u8())
+        v = v >> 7u32
+    }
+    b.ops.push_byte(v.to_u8())
+}
+
+priv fn aud_f32(mut b: AudioBuf, v: f32) {
+    b.ops.push_u32_le(std.f32.to_bits(v))
+}
+
+priv fn aud_push_str(mut b: AudioBuf, s: str) -> (u32, u32) {
+    let off = b.data.len().to_u32()
+    let len = s.len().to_u32()
+    b.data.push_str(s)
+    (off, len)
+}
+
+pub fn AudioBuf.unlock(mut b: AudioBuf) {
+    b.ops.push_byte(AUD_OP_UNLOCK)
+    b.count += 1u32
+}
+
+pub fn AudioBuf.set_muted(mut b: AudioBuf, muted: bool) {
+    b.ops.push_byte(AUD_OP_SET_MUTED)
+    b.ops.push_byte(if muted { 1u8 } else { 0u8 })
+    b.count += 1u32
+}
+
+pub fn AudioBuf.set_master_gain(mut b: AudioBuf, gain: f32) {
+    b.ops.push_byte(AUD_OP_SET_MASTER_GAIN)
+    aud_f32(mut b, gain)
+    b.count += 1u32
+}
+
+/// Interleaved `f32` samples in `[-1, 1]`; copied into the frame data arena.
+pub fn AudioBuf.load_pcm_f32(mut b: AudioBuf, id: u32, sample_rate: u32, channels: u16, samples: [f32]) {
+    let off = b.data.len().to_u32()
+    for i in 0..samples.len() {
+        b.data.push_u32_le(std.f32.to_bits(samples[i]))
+    }
+    b.ops.push_byte(AUD_OP_LOAD_PCM)
+    aud_var(mut b, id)
+    aud_var(mut b, sample_rate)
+    aud_var(mut b, channels.to_u32())
+    aud_var(mut b, samples.len().to_u32())
+    aud_var(mut b, off)
+    b.count += 1u32
+}
+
+pub fn AudioBuf.play(mut b: AudioBuf, id: u32, voice_id: u32, gain: f32, rate: f32, pan: f32, loop_on: bool, delay_s: f32) {
+    b.ops.push_byte(AUD_OP_PLAY)
+    aud_var(mut b, id)
+    aud_var(mut b, voice_id)
+    aud_f32(mut b, gain)
+    aud_f32(mut b, rate)
+    aud_f32(mut b, pan)
+    b.ops.push_byte(if loop_on { 1u8 } else { 0u8 })
+    aud_f32(mut b, delay_s)
+    b.count += 1u32
+}
+
+pub fn AudioBuf.stop(mut b: AudioBuf, voice_id: u32, fade_s: f32) {
+    b.ops.push_byte(AUD_OP_STOP)
+    aud_var(mut b, voice_id)
+    aud_f32(mut b, fade_s)
+    b.count += 1u32
+}
+
+pub fn AudioBuf.set_voice_gain(mut b: AudioBuf, voice_id: u32, gain: f32, ramp_s: f32) {
+    b.ops.push_byte(AUD_OP_SET_VOICE_GAIN)
+    aud_var(mut b, voice_id)
+    aud_f32(mut b, gain)
+    aud_f32(mut b, ramp_s)
+    b.count += 1u32
+}
+
+pub fn AudioBuf.set_voice_rate(mut b: AudioBuf, voice_id: u32, rate: f32, ramp_s: f32) {
+    b.ops.push_byte(AUD_OP_SET_VOICE_RATE)
+    aud_var(mut b, voice_id)
+    aud_f32(mut b, rate)
+    aud_f32(mut b, ramp_s)
+    b.count += 1u32
+}
+
+pub fn AudioBuf.unload(mut b: AudioBuf, id: u32) {
+    b.ops.push_byte(AUD_OP_UNLOAD)
+    aud_var(mut b, id)
+    b.count += 1u32
+}
+
+/// Fetches and decodes an audio URL into sample id (deduped per id in the host).
+pub fn AudioBuf.load_url(mut b: AudioBuf, id: u32, url: str) {
+    let (off, len) = aud_push_str(mut b, url)
+    b.ops.push_byte(AUD_OP_LOAD_URL)
+    aud_var(mut b, id)
+    aud_var(mut b, off)
+    aud_var(mut b, len)
+    b.count += 1u32
+}
+
+/// Starts a zero-import audio worklet (blood-worklet.js) hosting a blood_seq_* WASM.
+/// Ordered payload: two UTF-8 string refs, then fixed LE u32 track/variant/phase, then f32 gain.
+pub fn AudioBuf.worklet_start(
+    mut b: AudioBuf,
+    worklet_url: str,
+    wasm_url: str,
+    track_id: u32,
+    variant_id: u32,
+    phase_id: u32,
+    gain: f32,
+) {
+    let (off1, len1) = aud_push_str(mut b, worklet_url)
+    let (off2, len2) = aud_push_str(mut b, wasm_url)
+    b.ops.push_byte(AUD_OP_WORKLET_START)
+    aud_var(mut b, off1)
+    aud_var(mut b, len1)
+    aud_var(mut b, off2)
+    aud_var(mut b, len2)
+    b.ops.push_u32_le(track_id)
+    b.ops.push_u32_le(variant_id)
+    b.ops.push_u32_le(phase_id)
+    aud_f32(mut b, gain)
+    b.count += 1u32
+}
+
+/// Sends a control command to the running worklet.
+/// 0=stop, 1=release, 2=jump(a=phase), 3=start(a=track, arg_b=phase), 4=setVariant(a), 5=stepLead, 6=setGain(a/1000).
+pub fn AudioBuf.worklet_cmd(mut b: AudioBuf, cmd: u32, a: u32, arg_b: u32) {
+    b.ops.push_byte(AUD_OP_WORKLET_CMD)
+    aud_var(mut b, cmd)
+    aud_var(mut b, a)
+    aud_var(mut b, arg_b)
+    b.count += 1u32
+}
+
+// ---------------------------------------------------------------------------
+// Tiny deterministic 48 kHz mono PCM synth helpers (zero caps, no FFI)
+// ---------------------------------------------------------------------------
+
+priv fn aud_count(dur_s: f32) -> u64 {
+    if !(dur_s > 0.0) { return 0u64 }
+    (dur_s * AUD_SAMPLE_RATE).to_u64()
+}
+
+priv fn aud_clamp(v: f32) -> f32 {
+    if v > 1.0 { 1.0 } else if v < -1.0 { -1.0 } else { v }
+}
+
+/// 48 kHz mono sine with a 2 ms linear attack and exponential decay (`decay` per second).
+pub fn synth_tone(freq_hz: f32, dur_s: f32, gain: f32, decay: f32) -> Vec<f32> {
+    let n = aud_count(dur_s)
+    let out: Vec<f32> = Vec.with_capacity<f32>(n)
+    if n == 0u64 { return out }
+    let w: f32 = 2.0 * std.f32.PI * freq_hz
+    let att: f32 = 0.002
+    let dec: f32 = if decay > 0.0 { decay } else { 0.0 }
+    for i in 0..n {
+        let t: f32 = i.to_f32() / AUD_SAMPLE_RATE
+        let a: f32 = if t < att { t / att } else { 1.0 }
+        let d: f32 = if dec > 0.0 { std.f32.exp(0.0 - dec * t) } else { 1.0 }
+        let s: f32 = std.f32.sin(w * t) * gain * a * d
+        out.push(aud_clamp(s))
+    }
+    out
+}
+
+/// Crisp 18 ms tactile UI tick: a pitch-dropping sine with fast attack and exponential decay.
+pub fn synth_click(freq_hz: f32, gain: f32) -> Vec<f32> {
+    let n: u64 = 864u64
+    let dur: f32 = 0.018
+    let out: Vec<f32> = Vec.with_capacity<f32>(n)
+    let nf: f32 = n.to_f32()
+    let attack: f32 = 0.0004
+    let phase: f32 = 0.0
+    for i in 0..n {
+        let u: f32 = i.to_f32() / nf
+        let t: f32 = u * dur
+        let f: f32 = freq_hz * (1.0 - 0.7 * u)
+        phase += 2.0 * std.f32.PI * f / AUD_SAMPLE_RATE
+        let a: f32 = if t < attack { t / attack } else { 1.0 }
+        let d: f32 = std.f32.exp(0.0 - 7.0 * u) * (1.0 - u)
+        let s: f32 = std.f32.sin(phase) * gain * a * d
+        out.push(aud_clamp(s))
+    }
+    out
+}
+
+@overflow(wrap)
+priv fn aud_xorshift(x: u32) -> u32 {
+    let a: u32 = x ^ (x << 13u32)
+    let b: u32 = a ^ (a >> 17u32)
+    b ^ (b << 5u32)
+}
+
+/// Deterministic lowpassed noise burst with a smooth attack/decay; same seed gives same samples.
+pub fn synth_noise_burst(dur_s: f32, gain: f32, seed: u32) -> Vec<f32> {
+    let n = aud_count(dur_s)
+    let out: Vec<f32> = Vec.with_capacity<f32>(n)
+    if n == 0u64 { return out }
+    let dur: f32 = dur_s
+    let att_s: f32 = std.f32.min(0.002, dur * 0.5)
+    if att_s <= 0.0 { return out }
+    let state: u32 = if seed == 0u32 { 0x9e3779b9u32 } else { seed }
+    let lp: f32 = 0.0
+    let k: f32 = 0.2
+    for i in 0..n {
+        state = aud_xorshift(state)
+        let white: f32 = (state.to_f32() / 2147483648.0) - 1.0
+        lp += k * (white - lp)
+        let t: f32 = i.to_f32() / AUD_SAMPLE_RATE
+        let u: f32 = t / dur
+        let a: f32 = std.f32.min(1.0, t / att_s)
+        let d: f32 = std.f32.exp(0.0 - 5.0 * u) * (1.0 - u)
+        let s: f32 = lp * gain * a * d
+        out.push(aud_clamp(s))
+    }
+    out
+}

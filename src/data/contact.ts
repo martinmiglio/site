@@ -1,7 +1,4 @@
-export const CONTACT = {
-  email: 'contact@martinmiglio.dev',
-  github: 'martinmiglio',
-  linkedin: 'martinmiglio',
-  instagram: 'migliosights',
-  bluesky: 'martinmiglio.dev'
-} as const
+import site from '../../content/site.json' with { type: 'json' }
+
+/** Contact handles from `content/site.json` (language-agnostic source of truth). */
+export const CONTACT = site.contact

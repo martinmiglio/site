@@ -1,0 +1,53 @@
+name: Setup Blood
+description: Install the pinned Blood toolchain and native build prerequisites.
+
+runs:
+  using: composite
+  steps:
+    - name: Install clang and lld
+      shell: bash
+      run: |
+        set -euo pipefail
+        if ! command -v clang >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1; then
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang lld
+        fi
+        echo "BLOOD_CC=$(command -v clang)" >> "$GITHUB_ENV"
+        clang --version | head -1
+        ld.lld --version | head -1
+
+    - name: Read pinned Blood version
+      id: version
+      shell: bash
+      run: |
+        set -euo pipefail
+        version="$(tr -d '[:space:]' < .blood-version)"
+        if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+          echo "::error::invalid .blood-version: '$version'"
+          exit 1
+        fi
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        echo "Blood version: $version"
+
+    - name: Cache Blood toolchain
+      uses: actions/cache@v5
+      with:
+        path: ~/.blood/toolchains/v${{ steps.version.outputs.version }}
+        key: blood-toolchain-v${{ steps.version.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
+
+    - name: Install Blood v${{ steps.version.outputs.version }}
+      shell: bash
+      env:
+        BLOOD_VERSION: ${{ steps.version.outputs.version }}
+      run: |
+        set -euo pipefail
+        curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v${BLOOD_VERSION}/tools/install/install.sh" \
+          -o "$RUNNER_TEMP/install-blood.sh"
+        sh "$RUNNER_TEMP/install-blood.sh" --version "$BLOOD_VERSION" --root "$HOME/.blood"
+        echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+        got="$("$HOME/.blood/bin/blood" --version)"
+        echo "$got"
+        if [[ "$got" != *"$BLOOD_VERSION"* ]]; then
+          echo "::error::installed Blood version '$got' does not match .blood-version ($BLOOD_VERSION)"
+          exit 1
+        fi
