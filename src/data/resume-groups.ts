@@ -1,3 +1,16 @@
+const MONTH_YEAR_FORMAT = new Intl.DateTimeFormat('en-US', {
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC'
+})
+
+/** `YYYY-MM` (or `YYYY`, or `present`) → human-readable label. */
+export function formatMonthYear(value: string): string {
+  if (value === 'present') return 'Present'
+  if (/^\d{4}$/.test(value)) return value
+  return MONTH_YEAR_FORMAT.format(new Date(value))
+}
+
 export type WorkEntry = {
   company: string
   link: string

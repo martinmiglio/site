@@ -1,39 +1,26 @@
 import { CONTACT } from '../../data/contact'
 import { RESUME_DATA } from '../../data/resume-data'
 import {
+  formatMonthYear,
   groupBadges,
   groupConsecutiveRoles,
   groupSpan,
   type WorkEntry,
   type WorkGroup
 } from '../../data/resume-groups'
+import { getSiteUrl } from '../site'
 
 /**
  * Plain-Markdown renderers for the agent/LLM-facing copies of the site.
  *
- * Everything here is pure: same data in, same string out. The Vite plugin in
- * `vite-plugin.ts` is the only thing that touches the filesystem, so the
- * outputs can be tested without a build and the Worker runtime never renders
- * any of this.
+ * Everything here is pure: same data in, same string out. `scripts/build.ts`
+ * is the only thing that touches the filesystem, so the outputs can be tested
+ * without a build and the Worker runtime never renders any of this.
  */
 
-const SITE_URL = 'https://martinmiglio.dev'
 export const RESUME_PDF_PATH = '/resume.pdf'
 
 const TAGLINE = 'Full-stack developer building intuitive web applications'
-
-const MONTH_YEAR_FORMAT = new Intl.DateTimeFormat('en-US', {
-  month: 'long',
-  year: 'numeric',
-  timeZone: 'UTC'
-})
-
-/** `YYYY-MM` (or `YYYY`, or `present`) → human-readable label. */
-function formatMonthYear(value: string): string {
-  if (value === 'present') return 'Present'
-  if (/^\d{4}$/.test(value)) return value
-  return MONTH_YEAR_FORMAT.format(new Date(value))
-}
 
 function dateRange(start: string, end: string): string {
   return `${formatMonthYear(start)} – ${formatMonthYear(end)}`
@@ -241,12 +228,13 @@ export function renderCv(): string {
 
 /** `public/llms.txt` — the llms.txt index of the machine-readable copies. */
 export function renderLlmsTxt(): string {
+  const siteUrl = getSiteUrl()
   const core = [
-    `${link('Home', `${SITE_URL}/index.md`)}: Short introduction, site navigation, and contact details.`,
-    `${link('About', `${SITE_URL}/about.md`)}: Background, summary, location, and contact details.`,
-    `${link('CV', `${SITE_URL}/cv.md`)}: Full work history, education, skills, and projects.`,
-    `${link('Complete content', `${SITE_URL}/llms-full.txt`)}: About and the complete CV in a single file.`,
-    `${link('Resume PDF', `${SITE_URL}${RESUME_PDF_PATH}`)}: Downloadable PDF version of the CV.`
+    `${link('Home', `${siteUrl}/index.md`)}: Short introduction, site navigation, and contact details.`,
+    `${link('About', `${siteUrl}/about.md`)}: Background, summary, location, and contact details.`,
+    `${link('CV', `${siteUrl}/cv.md`)}: Full work history, education, skills, and projects.`,
+    `${link('Complete content', `${siteUrl}/llms-full.txt`)}: About and the complete CV in a single file.`,
+    `${link('Resume PDF', `${siteUrl}${RESUME_PDF_PATH}`)}: Downloadable PDF version of the CV.`
   ]
 
   return document([

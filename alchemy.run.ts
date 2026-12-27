@@ -83,10 +83,9 @@ export default Alchemy.Stack(
     // Content-hashed build output can be cached forever; stable URLs
     // (/resume.pdf, /opengraph.png, HTML, sitemap.xml) keep default caching.
     //
-    // The Markdown mirrors are generated at build time (see
-    // src/lib/markdown/vite-plugin.ts). `.md` gets a short cache so edits and
-    // llms.txt regenerations propagate; each page advertises its mirror via
-    // `Link: rel="alternate"`.
+    // The Markdown mirrors are generated at build time (see scripts/build.ts).
+    // `.md` gets a short cache so edits and llms.txt regenerations propagate;
+    // each page advertises its mirror via `Link: rel="alternate"`.
     const assetHeaders = [
       '/assets/*',
       '  Cache-Control: public, max-age=31536000, immutable',
@@ -109,11 +108,12 @@ export default Alchemy.Stack(
       ''
     ].join('\n')
 
-    // Fully prerendered output: `vite build` writes static files to
-    // dist/client, so Cloudflare's asset layer serves every request, including
-    // the prerendered /404.html. The Worker exists for one job: real Range
-    // (206) responses on /og-video.mp4, which iMessage needs. `runWorkerFirst`
-    // is scoped to that path, so everything else stays assets-first.
+    // Fully prerendered output: `bun run build` (Blood Web + Tailwind CLI +
+    // Bun client bundle) writes static files to dist/client, so Cloudflare's
+    // asset layer serves every request, including the prerendered /404.html.
+    // The Worker exists for one job: real Range (206) responses on
+    // /og-video.mp4, which iMessage needs. `runWorkerFirst` is scoped to that
+    // path, so everything else stays assets-first.
     const site = yield* Cloudflare.Website.StaticSite('Website', {
       name: isProduction ? 'martin-site' : `martin-site-${stage}`,
       command: 'bun run build',

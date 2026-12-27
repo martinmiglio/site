@@ -1,0 +1,295 @@
+namespace web_tests
+
+@derive(Copy, Eq, Show)
+enum ChildMsg { Pick(u32) }
+
+@derive(Copy, Eq, Show)
+enum Msg { Inc, Dec, Child(ChildMsg) }
+
+priv fn draw_counter(count: i32, mut v: web.View<Msg>) {
+    v.div { v =>
+        v.class("counter")
+        v.button { v => v.on_click(.Dec); v.text("-") }
+        v.span { v => v.text("$count") }
+        v.button { v => v.on_click(.Inc); v.text("+") }
+    }
+}
+
+priv fn draw_list(keys: [str], mut v: web.View<Msg>) {
+    v.ul { v =>
+        for i in 0..keys.len() {
+            let k = keys[i]
+            v.li { v =>
+                v.key(k)
+                v.text(k)
+            }
+        }
+    }
+}
+
+test "static SSR omits hydration markers and blocks XSS" {
+    let v = web.View.new<Msg>()
+    v.div { v =>
+        v.attr("onclick", "alert(1)")
+        v.attr("srcdoc", "<script>x</script>")
+        v.attr("href", "Java\tScript:alert(1)")
+        v.attr("data-on:click", "ok")
+        v.class("a\"b")
+        v.bool_attr("hidden", true)
+        v.bool_attr("disabled", false)
+        v.text("<script>&'x'</script>")
+    }
+    let html = v.render_html(.Static)
+    assert html == "<div data-on:click=\"ok\" class=\"a&quot;b\" hidden>&lt;script&gt;&amp;&#39;x&#39;&lt;/script&gt;</div>"
+    assert v.tier is .Static
+    assert !v.has_events()
+}
+
+test "SafeUrl and escape_script_json block injection" {
+    assert web.SafeUrl.parse("https://anoma.ly/hex").is_some()
+    assert web.SafeUrl.parse("/privacy").is_some()
+    assert web.SafeUrl.parse("mailto:hi@anoma.ly").is_some()
+    assert web.SafeUrl.parse("javascript:alert(1)").is_none()
+    assert web.SafeUrl.parse("data:text/html,hi").is_none()
+    let esc = web.escape_script_json("{\"x\":\"</script><!--&\"}")
+    assert !esc.contains("</script>")
+    assert !esc.contains("<!--")
+    assert esc.contains("\\u003c/script\\u003e")
+}
+
+test "counter diff emits a single OP_SET_TEXT patch" {
+    let prev = web.View.new<Msg>()
+    let next = web.View.new<Msg>()
+    draw_counter(0i32, mut prev)
+    draw_counter(1i32, mut next)
+    let ops = web.OpBuf.new()
+    web.diff(prev, next, mut ops)
+    assert ops.count == 1u32
+    assert ops.first_opcode() == web.OP_SET_TEXT
+    assert ops.count_opcode(web.OP_CREATE_EL) == 0u32
+}
+
+test "keyed reconciler deletes middle, prepends, and swaps with minimal ops" {
+    let rec = web.Reconciler.new<Msg>()
+    let ops = web.OpBuf.new()
+
+    let v0 = web.View.new<Msg>()
+    draw_list(["a", "b", "c"], mut v0)
+    rec.mount(move v0, mut ops)
+
+    // Delete middle "b": 1 remove, 0 creates, 0 moves.
+    ops.clear()
+    let v1 = web.View.new<Msg>()
+    draw_list(["a", "c"], mut v1)
+    rec.update(move v1, mut ops)
+    assert ops.count_opcode(web.OP_REMOVE) == 1u32
+    assert ops.count_opcode(web.OP_CREATE_EL) == 0u32
+    assert ops.count_opcode(web.OP_INSERT_BEFORE) == 0u32
+    assert ops.count_opcode(web.OP_APPEND) == 0u32
+
+    // Prepend "x": 1 create_el, 1 insert_before, 0 removes.
+    ops.clear()
+    let v2 = web.View.new<Msg>()
+    draw_list(["x", "a", "c"], mut v2)
+    rec.update(move v2, mut ops)
+    assert ops.count_opcode(web.OP_CREATE_EL) == 1u32
+    assert ops.count_opcode(web.OP_INSERT_BEFORE) == 1u32
+    assert ops.count_opcode(web.OP_REMOVE) == 0u32
+
+    // Swap first two: ["a", "x", "c"] -> 1 insert_before, 0 creates, 0 removes.
+    ops.clear()
+    let v3 = web.View.new<Msg>()
+    draw_list(["a", "x", "c"], mut v3)
+    rec.update(move v3, mut ops)
+    assert ops.count_opcode(web.OP_INSERT_BEFORE) == 1u32
+    assert ops.count_opcode(web.OP_CREATE_EL) == 0u32
+    assert ops.count_opcode(web.OP_REMOVE) == 0u32
+}
+
+test "rev memoization skips unchanged subtree" {
+    let rec = web.Reconciler.new<Msg>()
+    let ops = web.OpBuf.new()
+    let v0 = web.View.new<Msg>()
+    v0.div { v => v.rev(7u64); v.text("old") }
+    rec.mount(move v0, mut ops)
+
+    ops.clear()
+    let v1 = web.View.new<Msg>()
+    v1.div { v => v.rev(7u64); v.text("ignored-same-rev") }
+    rec.update(move v1, mut ops)
+    assert ops.is_empty()
+
+    ops.clear()
+    let v2 = web.View.new<Msg>()
+    v2.div { v => v.rev(8u64); v.text("new") }
+    rec.update(move v2, mut ops)
+    assert ops.count == 1u32
+    assert ops.first_opcode() == web.OP_SET_TEXT
+}
+
+test "View.scope and Cmds.scope compose child messages with no wrapper element" {
+    let v = web.View.new<Msg>()
+    v.div { v =>
+        v.scope<Msg, ChildMsg>({ move c => Msg.Child(c) }) { cv =>
+            cv.button { cv => cv.on_click(.Pick(3u32)); cv.text("three") }
+        }
+    }
+    assert v.render_html(.Static) == "<div><button>three</button></div>"
+    assert v.bindings.len() == 1u64
+    assert v.bindings[0].msg == Msg.Child(.Pick(3u32))
+
+    let cmds = web.Cmds.new<Msg>()
+    cmds.scope<Msg, ChildMsg>({ move c => Msg.Child(c) }) { cc =>
+        cc.send(.Pick(1u32))
+        cc.send(.Pick(2u32))
+    }
+    assert cmds.queued.len() == 2u64
+    assert cmds.queued[0] == Msg.Child(.Pick(1u32))
+    assert cmds.queued[1] == Msg.Child(.Pick(2u32))
+}
+
+test "Document auto-detects Tier 0, Tier 1, and Tier 2" {
+    let v0 = web.View.new<web.NoMsg>()
+    v0.p { v => v.text("static") }
+    let h0 = web.Document.from_view(web.Head.new("T0"), v0).render()
+    assert !h0.contains("<script")
+
+    let v1 = web.View.new<web.NoMsg>()
+    v1.button { v => v.client_theme_toggle(); v.text("theme") }
+    let h1 = web.Document.from_view(web.Head.new("T1"), v1).render()
+    assert h1.contains("src=\"/blood-dom.js\"")
+    assert !h1.contains("__bw_q")
+
+    let v2 = web.View.new<web.NoMsg>()
+    v2.island<web.NoMsg, Msg>(web.IslandSpec { name: "counter", src: "/counter.wasm", trigger: .Interact, state: "5" }) { iv =>
+        draw_counter(5i32, mut iv)
+    }
+    let h2 = web.Document.from_view(web.Head.new("T2"), v2).render()
+    assert h2.contains("data-bw-island=\"counter\"")
+    assert h2.contains("data-bw-on=\"interact\"")
+    assert h2.contains("data-b=\"1\"")
+    assert h2.contains("__bw_q")
+}
+
+test "Router precedence, base_path, form_parse, and CSRF" {
+    let r = web.Router.with_base("/hex")
+    r.add(1u32, "/")
+    r.add(2u32, "/users/me")
+    r.add(3u32, "/users/:id")
+    r.add(4u32, "/docs/*slug")
+
+    assert (r.match_path("/hex/").unwrap_or(web.RouteMatch { id: 0u32, params: web.FormData.new() })).id == 1u32
+    assert (r.match_path("/hex/users/me").unwrap_or(web.RouteMatch { id: 0u32, params: web.FormData.new() })).id == 2u32
+    let .Some(m) = r.match_path("/hex/users/ada%20l?tab=1") else { assert false; return }
+    assert m.id == 3u32
+    assert (m.params.get("id") ?? "") == "ada l"
+    let .Some(d) = r.match_path("/hex/docs/a/b/c") else { assert false; return }
+    assert d.id == 4u32
+    assert (d.params.get("slug") ?? "") == "a/b/c"
+    assert r.match_path("/other").is_none()
+
+    let fd = web.form_parse("title=Buy+milk+%26+eggs&done=1")
+    assert (fd.get("title") ?? "") == "Buy milk & eggs"
+    assert fd.has("done")
+
+    assert web.check_csrf("https://anoma.ly", "same-origin", "https://anoma.ly")
+    assert !web.check_csrf("https://evil.test", "cross-site", "https://anoma.ly")
+    assert !web.check_csrf("", "", "https://anoma.ly")
+}
+
+test "streaming Cell and LiveSession SSE frames" {
+    let v = web.View.new<Msg>()
+    let c: web.Cell<str, str> = .Pending
+    v.cell("stats", c, { v => v.text("loading") }, { val, v => v.text(val) }, { err, v => v.text(err) })
+    assert v.has_holes
+    assert v.render_html(.Static).contains("data-bw-hole=\"stats\"")
+
+    let fill = web.View.new<Msg>()
+    fill.span { v => v.text("42") }
+    let chunk = web.stream_chunk("stats", fill)
+    assert chunk.contains("<template data-bw-fill=\"stats\"><span>42</span></template>")
+    assert chunk.contains("__bw_swap(\"stats\")")
+
+    let sess = web.LiveSession.new<i32, Msg>(0i32)
+    let sv0 = web.View.new<Msg>()
+    draw_counter(sess.state, mut sv0)
+    let init = sess.init_view(move sv0)
+    assert init.contains("data-b=\"1\"")
+    sess.state += 1i32
+    let sv1 = web.View.new<Msg>()
+    draw_counter(sess.state, mut sv1)
+    let frame = sess.commit(move sv1)
+    assert frame.starts_with("id: 1\nevent: bw-op\ndata: QldPUA")
+    assert sess.ops.count == 1u32
+}
+
+test "Resumable SSR uses comment markers for text and wraps raw_html" {
+    let v = web.View.new<Msg>()
+    v.div { v =>
+        v.text("a")
+        v.text("b")
+    }
+    let res = v.render_html(.Resumable)
+    assert res == "<div data-b=\"1\"><!--b:2-->a<!--b:3-->b</div>"
+    assert res.contains("<!--b:")
+    assert !res.contains("display:contents")
+    assert !res.contains("<tspan")
+    assert !res.contains("<span")
+
+    let sv = web.View.new<Msg>()
+    sv.svg_el("text") { v => v.text("BLOOD") }
+    let svg = sv.render_html(.Resumable)
+    assert svg == "<text data-b=\"1\"><!--b:2-->BLOOD</text>"
+    assert svg.contains("<!--b:")
+    assert !svg.contains("<span")
+    assert !svg.contains("<tspan")
+
+    let vr = web.View.new<Msg>()
+    vr.div { v => v.raw_html(web.SafeHtml.raw_trusted("<em>hi</em>")) }
+    let rr = vr.render_html(.Resumable)
+    assert rr == "<div data-b=\"1\"><span data-b=\"2\"><em>hi</em></span></div>"
+    let rs = vr.render_html(.Static)
+    assert rs == "<div><em>hi</em></div>"
+
+    let vs = web.View.new<Msg>()
+    vs.p { v => v.text("a") }
+    let html = vs.render_html(.Static)
+    assert html == "<p>a</p>"
+    assert !html.contains("<!--b:")
+    assert !html.contains("data-b=")
+}
+
+test "View.island_of, island_client_only, and broadcast_sticky" {
+    let v = web.View.new<web.NoMsg>()
+    v.island_of<web.NoMsg, i32, Msg>(
+        web.IslandSpec { name: "iso", src: "/iso.wasm", resume: false },
+        { state => if state.is_empty() { 0i32 } else { 5i32 } },
+        { s, iv => iv.span { p => p.text("state=$s") } },
+    )
+    let h1 = v.render_html(.Static)
+    assert h1.contains("data-b=\"1\"")
+    assert h1.contains("<!--b:2-->state=0")
+    assert !h1.contains("data-bw-mode=\"mount\"")
+
+    let v2 = web.View.new<web.NoMsg>()
+    v2.island_client_only<web.NoMsg>(
+        web.IslandSpec { name: "client", src: "/client.wasm" },
+        { fv => fv.p { p => p.text("loading") } },
+    )
+    let h2 = v2.render_html(.Static)
+    assert h2.contains("data-bw-mode=\"mount\"")
+    assert h2.contains("loading")
+    assert !h2.contains("data-b=")
+
+    let cmds = web.Cmds.new<Msg>()
+    cmds.broadcast_sticky("theme", "dark")
+    assert cmds.host.len() == 1u64
+    assert cmds.host[0].kind == web.CMD_BROADCAST_STICKY
+    assert web.CMD_BROADCAST_STICKY == 27u8
+    let ops = web.OpBuf.new()
+    cmds.emit_into(mut ops)
+    assert ops.count_opcode(web.OP_CMD) == 1u32
+    let raw = ops.to_vec()
+    assert raw[16u64] == web.OP_CMD
+    assert raw[17u64] == web.CMD_BROADCAST_STICKY
+}

@@ -1,7 +1,9 @@
-- dev server: `bun run dev` (portless at https://site.localhost, random PORT 4000-4999); `bun run dev:cf` runs under Alchemy with the Worker runtime
+- dev server: `bun run dev` (builds once, then serves `dist/client` at http://127.0.0.1:4173; `PORT` overrides); `bun run dev:cf` runs under Alchemy with the Worker runtime
 - always use bun over npm
 - lint: `bun run lint` (oxlint) — fix: `bun run lint:fix`
 - format: `bun run format` (oxfmt) — check only: `bun run format:check`
 - combined fmt+lint check: `bun run check`
 - typecheck: `bun run typecheck`
+- verify built output: `bun run verify:dist` (after `bun run build`)
+- Blood checks: `blood --db <tmp> load . && blood --db <tmp> check --all-errors && blood --db <tmp> lint && blood --db <tmp> test --engine native`
 - git hooks managed by lefthook (config: `lefthook.yml`); `bun install` auto-installs via the `prepare` script

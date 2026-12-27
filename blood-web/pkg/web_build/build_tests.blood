@@ -1,0 +1,394 @@
+namespace web_build_tests
+
+test "tier 0 site emits zero JS files and clean sitemap" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("js")?
+        std.sys.write_text("js/blood-dom.min.js", "export const x=1;")?
+        std.sys.Fs.make_dir_all("public/sub")?
+        std.sys.write_text("public/sub/hello.txt", "hi")?
+
+        let site = web_build.Site.new("dist")
+        site.origin = "https://anoma.ly"
+        site.base_path = "/hex"
+        site.public_dir = "public"
+        let css_url = site.add_asset_bytes("styles.css", std.bytes.of_str("body{margin:0}"))
+        assert css_url.starts_with("/hex/assets/styles.")
+        assert css_url.ends_with(".css")
+
+        let v = web.View.new<web.NoMsg>()
+        v.h1 { v => v.text("Hex") }
+        let h = web.Head.new("Hex")
+        h.stylesheet(css_url)
+        site.add_page("/", web.Document.from_view(move h, v))
+
+        let v4 = web.View.new<web.NoMsg>()
+        v4.h1 { v => v.text("Not found") }
+        let d4 = web.Document.from_view(web.Head.new("404"), v4)
+        d4.in_sitemap = false
+        site.add_page("/404.html", move d4)
+
+        let rep = site.build()?
+        assert !rep.runtime_emitted
+        assert rep.runtime_bytes == 0u64
+        assert rep.public_files_copied == 1u64
+        assert std.sys.Fs.exists("dist/sub/hello.txt")?
+        assert std.sys.Fs.exists("dist/_headers")?
+
+        let idx = std.sys.Fs.read_text("dist/index.html")?
+        assert !idx.contains("<script")
+        assert idx.contains(css_url)
+
+        let sm = std.sys.Fs.read_text("dist/sitemap.xml")?
+        assert sm.contains("<loc>https://anoma.ly/hex/</loc>")
+        assert !sm.contains("404")
+    }
+}
+
+test "mixed tier 0 and tier 1 site injects runtime only on tier 1 page" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("js")?
+        std.sys.write_text("js/blood-dom.min.js", "export const rt=1;")?
+
+        let site = web_build.Site.new("dist")
+        let home = web.View.new<web.NoMsg>()
+        home.button { v =>
+            v.client_copy("curl https://anoma.ly/install", "Copied")
+            v.text("Copy")
+        }
+        site.add_page("/", web.Document.from_view(web.Head.new("Home"), home))
+
+        let priv_v = web.View.new<web.NoMsg>()
+        priv_v.p { v => v.text("No tracking.") }
+        site.add_page("/privacy", web.Document.from_view(web.Head.new("Privacy"), priv_v))
+
+        let rep = site.build()?
+        assert rep.runtime_emitted
+        assert rep.runtime_url.starts_with("/assets/blood-dom.")
+
+        let home_html = std.sys.Fs.read_text("dist/index.html")?
+        assert home_html.contains(rep.runtime_url)
+        let priv_html = std.sys.Fs.read_text("dist/privacy/index.html")?
+        assert !priv_html.contains("<script")
+    }
+}
+
+test "is_safe_rel_path and is_dos_device_name enforce cross-platform SSG safety" {
+    let ok_paths: [str; 10] = [
+        "index.html",
+        "404.html",
+        "demo/index.html",
+        "assets/styles.012345abcdef.css",
+        ".well-known/security.txt",
+        "console.html",
+        "null.txt",
+        "com10.txt",
+        "lpt0.txt",
+        "café/éé.html",
+    ]
+    for i in 0..ok_paths.len() {
+        assert web_build.is_safe_rel_path(ok_paths[i])
+    }
+
+    let bad_paths: [str; 36] = [
+        "",
+        ".",
+        "..",
+        "../escape.txt",
+        "a/../b",
+        "./a",
+        "a/./b",
+        "/abs.txt",
+        "//evil/share",
+        "\\\\evil\\share",
+        "/\\evil/share",
+        "\\/evil/share",
+        "\\??\\UNC\\evil\\share",
+        "/??/UNC/evil/share",
+        "/??\\UNC\\evil\\share",
+        "a\\b.txt",
+        "a%5cb.txt",
+        "a%5Cb.txt",
+        "a//b.txt",
+        "a/",
+        "a:stream",
+        "index.html::$$DATA",
+        "a.",
+        "a ",
+        "dir./a.txt",
+        "dir /a.txt",
+        "CON",
+        "con.txt",
+        "CON .txt",
+        "CON   .tar.gz",
+        "PRN",
+        "AUX.html",
+        "NUL",
+        "com9.js",
+        "lpt1 .css",
+        "a?b.txt",
+    ]
+    for i in 0..bad_paths.len() {
+        assert !web_build.is_safe_rel_path(bad_paths[i])
+    }
+    assert web_build.is_dos_device_name("COM\u{00b9}")
+    assert web_build.is_dos_device_name("lpt\u{00b2}.txt")
+    assert web_build.is_dos_device_name("COM\u{00b3} .js")
+    assert !web_build.is_dos_device_name("éé")
+    assert !web_build.is_safe_rel_path("a\u{0000}b")
+}
+
+test "is_safe_out_dir_in guards Windows and POSIX output directories" {
+    let win_ok: [str; 9] = [
+        "dist",
+        ".",
+        "..\\dist",
+        "target\\landing-dist",
+        "target/landing-dist",
+        "C:\\work\\my site\\dist",
+        "C:\\work\\my site\\dist\\",
+        "C:/work/dist",
+        "\\\\?\\C:\\work\\dist",
+    ]
+    for i in 0..win_ok.len() {
+        assert web_build.is_safe_out_dir_in(.Windows, win_ok[i])
+    }
+
+    let win_bad: [str; 28] = [
+        "",
+        "   ",
+        "C:",
+        "C:foo",
+        "\\",
+        "/",
+        "\\dist",
+        "/dist",
+        "C:\\",
+        "C:/",
+        "C:\\.",
+        "C:\\foo\\..",
+        "\\\\?\\C:\\",
+        "\\\\?\\C:\\foo\\..",
+        "\\\\server\\share",
+        "//server/share",
+        "/\\server\\share",
+        "\\/server/share",
+        "\\\\.\\Global\\C:\\x",
+        "//./C:/x",
+        "\\\\.\\COM1",
+        "\\\\?\\UNC\\srv\\share",
+        "\\??\\C:\\x",
+        "/??/C:/x",
+        "/??\\UNC\\a\\b",
+        "dist.",
+        "dist ",
+        "C:\\foo \\bar",
+    ]
+    for i in 0..win_bad.len() {
+        assert !web_build.is_safe_out_dir_in(.Windows, win_bad[i])
+    }
+    assert !web_build.is_safe_out_dir_in(.Windows, "C:\\CON\\out")
+    assert !web_build.is_safe_out_dir_in(.Windows, "C:\\a:b")
+    assert !web_build.is_safe_out_dir_in(.Windows, "dist\u{0000}x")
+
+    assert web_build.is_safe_out_dir_in(.Posix, ".")
+    assert web_build.is_safe_out_dir_in(.Posix, "dist")
+    assert web_build.is_safe_out_dir_in(.Posix, "/tmp/my site/dist")
+    assert web_build.is_safe_out_dir_in(.Posix, "/tmp/dist/")
+    assert !web_build.is_safe_out_dir_in(.Posix, "")
+    assert !web_build.is_safe_out_dir_in(.Posix, "/")
+    assert !web_build.is_safe_out_dir_in(.Posix, "///")
+    assert !web_build.is_safe_out_dir_in(.Posix, "/tmp/..")
+}
+
+test "hashed_filename strips POSIX and Windows directory prefixes" {
+    assert web_build.hashed_filename("styles.css", "abc123") == "styles.abc123.css"
+    assert web_build.hashed_filename("css/styles.css", "abc123") == "styles.abc123.css"
+    assert web_build.hashed_filename("css\\styles.css", "abc123") == "styles.abc123.css"
+    assert web_build.hashed_filename("C:\\app\\css\\styles.min.css", "abc123") == "styles.min.abc123.css"
+    assert web_build.hashed_filename("LICENSE", "abc123") == "LICENSE.abc123"
+}
+
+test "Site.build rejects unsafe routes, raw files, and assets before creating out_dir" {
+    provide { std.sys.MemFs } {
+        let bad_raws: [str; 6] = ["../escape.txt", "a\\b.txt", "CON .txt", "a:ads", "tail.", "tail "]
+        for i in 0..bad_raws.len() {
+            let s = web_build.Site.new("never-created")
+            s.add_raw(bad_raws[i], "x")
+            let rejected = try {
+                let _ = s.build()?
+                false
+            } catch {
+                std.sys.IoError { kind, .. } => kind is .Invalid
+            }
+            assert rejected
+            assert !std.sys.Fs.exists("never-created")?
+        }
+
+        let bad_routes: [str; 6] = ["//", "//evil/share", "/../escape", "/??/UNC/a", "/CON .html", "/a%5cb"]
+        for i in 0..bad_routes.len() {
+            let s = web_build.Site.new("never-created")
+            let v = web.View.new<web.NoMsg>()
+            s.add_page(bad_routes[i], web.Document.from_view(web.Head.new("X"), v))
+            let rejected = try {
+                let _ = s.build()?
+                false
+            } catch {
+                std.sys.IoError { kind, .. } => kind is .Invalid
+            }
+            assert rejected
+            assert !std.sys.Fs.exists("never-created")?
+        }
+
+        let bad_assets: [str; 4] = ["CON .css", "a:b.css", "..", "."]
+        for i in 0..bad_assets.len() {
+            let s = web_build.Site.new("never-created")
+            let _ = s.add_asset_bytes(bad_assets[i], std.bytes.of_str("x"))
+            let rejected = try {
+                let _ = s.build()?
+                false
+            } catch {
+                std.sys.IoError { kind, .. } => kind is .Invalid
+            }
+            assert rejected
+            assert !std.sys.Fs.exists("never-created")?
+        }
+    }
+}
+
+test "Site.build writes to real host paths with spaces and keeps manifest paths on /" {
+    provide { std.sys.Host } {
+        let flavor = std.path.host_flavor()
+        let tmp = std.r#test.TempDir.with_prefix("blood-web")?
+        let root = tmp.path()
+        defer tmp.close_quiet()
+
+        let pub_dir = std.path.join_in(flavor, root, "public files")
+        let pub_sub = std.path.join_in(flavor, pub_dir, "sub dir")
+        std.sys.Fs.make_dir_all(pub_sub)?
+        std.sys.write_text(std.path.join_in(flavor, pub_sub, "hello.txt"), "hi")?
+
+        let rt_file = std.path.join_in(flavor, root, "blood-dom.min.js")
+        std.sys.write_text(rt_file, "export const rt=1;")?
+
+        let out_base = std.path.join_in(flavor, root, "my site dist")
+        let sep = if flavor is .Windows { "\\" } else { "/" }
+        let out_with_trailing = "$out_base$sep"
+
+        let site = web_build.Site.new(out_with_trailing)
+        site.origin = "https://anoma.ly"
+        site.public_dir = pub_dir
+        site.runtime_file = rt_file
+        let css_url = site.add_asset_bytes("css\\styles.css", std.bytes.of_str("body{margin:0}"))
+        assert css_url.starts_with("/assets/styles.")
+        assert css_url.ends_with(".css")
+        assert !css_url.contains("\\")
+
+        let v = web.View.new<web.NoMsg>()
+        v.button { v =>
+            v.client_theme_toggle()
+            v.text("Theme")
+        }
+        let h = web.Head.new("Spaced")
+        h.stylesheet(css_url)
+        site.add_page("/docs/start", web.Document.from_view(move h, v))
+        site.add_raw(".well-known/info.txt", "ok")
+
+        let rep = site.build()?
+        assert rep.out_dir == out_base
+        assert rep.public_files_copied == 1u64
+        assert rep.runtime_emitted
+
+        let copied_path = std.path.join_in(flavor, std.path.join_in(flavor, out_base, "sub dir"), "hello.txt")
+        assert std.sys.Fs.read_text(copied_path)? == "hi"
+        let page_path = std.path.join_in(flavor, std.path.join_in(flavor, std.path.join_in(flavor, out_base, "docs"), "start"), "index.html")
+        assert std.sys.Fs.exists(page_path)?
+        let raw_path = std.path.join_in(flavor, std.path.join_in(flavor, out_base, ".well-known"), "info.txt")
+        assert std.sys.Fs.read_text(raw_path)? == "ok"
+
+        let man_path = std.path.join_in(flavor, out_base, "build-manifest.json")
+        let man_text = std.sys.Fs.read_text(man_path)?
+        let man_bytes = std.bytes.of_str(man_text)
+        let cur = std.json.Cursor.new(man_bytes)
+        let assets_cur = cur.field("assets")?
+        let mapped = assets_cur.field("css\\styles.css")?.as_str()?
+        assert mapped == css_url
+        assert man_text.contains("\"file\":\"docs/start/index.html\"")
+        assert rep.warnings.is_empty()
+
+        // On POSIX (e.g. umask 022 -> 0644, umask 002 -> 0664), generated and copied files must
+        // not be created as 0600 (384) and must keep 0644 (420) read/write bits.
+        if flavor is .Posix {
+            let css_rel = css_url[1u64..css_url.len()].clone()
+            let css_path = std.path.join_in(flavor, out_base, css_rel)
+            let checked: [str; 8] = [
+                page_path,
+                copied_path,
+                raw_path,
+                css_path,
+                std.path.join_in(flavor, out_base, "sitemap.xml"),
+                std.path.join_in(flavor, out_base, "robots.txt"),
+                std.path.join_in(flavor, out_base, "_headers"),
+                man_path,
+            ]
+            for i in 0..checked.len() {
+                let st = std.sys.Fs.stat(checked[i])?
+                let perm = st.mode & 511u16
+                assert perm != 384u16
+                assert (perm & 420u16) == 420u16
+            }
+        }
+    }
+}
+
+test "Site.for_subpath, manifest_path, and base_path warnings" {
+    provide { std.sys.MemFs } {
+        // 1. Site.for_subpath skips root-only files and emits no warnings.
+        let sub = web_build.Site.for_subpath("public/news", "/news")
+        let v1 = web.View.new<web.NoMsg>()
+        v1.h1 { v => v.text("News") }
+        sub.add_page("/", web.Document.from_view(web.Head.new("News"), v1))
+        let rep1 = sub.build()?
+        assert rep1.warnings.is_empty()
+        assert std.sys.Fs.exists("public/news/index.html")?
+        assert !std.sys.Fs.exists("public/news/robots.txt")?
+        assert !std.sys.Fs.exists("public/news/_headers")?
+        assert !std.sys.Fs.exists("public/news/build-manifest.json")?
+        assert !rep1.format_table().contains("warn:")
+
+        // 2. Explicit manifest_path writes outside out_dir without warning.
+        let sub2 = web_build.Site.for_subpath("public/blog", "/blog")
+        sub2.emit_manifest = true
+        sub2.manifest_path = "target/meta/blog-manifest.json"
+        let v2 = web.View.new<web.NoMsg>()
+        v2.p { v => v.text("Post") }
+        sub2.add_page("/", web.Document.from_view(web.Head.new("Blog"), v2))
+        let rep2 = sub2.build()?
+        assert rep2.warnings.is_empty()
+        assert !std.sys.Fs.exists("public/blog/build-manifest.json")?
+        let man = std.sys.Fs.read_text("target/meta/blog-manifest.json")?
+        assert man.contains("\"base_path\": \"/blog\"")
+
+        // 3. Site.new with non-root base_path warns about root-only files written inside out_dir.
+        let s3 = web_build.Site.new("dist-sub")
+        s3.base_path = "/hex"
+        let v3 = web.View.new<web.NoMsg>()
+        s3.add_page("/", web.Document.from_view(web.Head.new("Hex"), v3))
+        let rep3 = s3.build()?
+        assert rep3.warnings.len() == 1u64
+        let w = rep3.warnings[0u64]
+        assert w.contains("robots.txt")
+        assert w.contains("_headers")
+        assert w.contains("build-manifest.json")
+        assert w.contains("Site.for_subpath")
+        assert w.contains("manifest_path")
+        assert rep3.format_table().contains("  warn: ")
+
+        // 4. base_path = "/" does not warn.
+        let s4 = web_build.Site.new("dist-root")
+        s4.base_path = "/"
+        let v4 = web.View.new<web.NoMsg>()
+        s4.add_page("/", web.Document.from_view(web.Head.new("Root"), v4))
+        let rep4 = s4.build()?
+        assert rep4.warnings.is_empty()
+    }
+}

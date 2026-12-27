@@ -1,0 +1,203 @@
+/// Runtime-agnostic step-based HTTP worker contract for edge runtimes (Cloudflare Workers).
+/// Pure Blood (`caps: []`): `js/blood-worker.js` encodes a `WorkerReq`, invokes the WASM
+/// handler, and executes the decoded `WorkerAction` (reply, redirect, proxy, asset, fetch).
+namespace web
+
+pub struct Header {
+    pub name: str
+    pub value: str
+}
+
+pub fn Header.new(name: str, value: str) -> Header {
+    Header { name: name.clone(), value: value.clone() }
+}
+
+/// Parsed request handed to a worker handler.
+/// Line-framed wire format (shared with `js/blood-worker.js`):
+///   0: method, 1: url, 2: host, 3: path, 4: query, 5: canonical_host,
+///   6: "1"|"0" (any_host), then `name: value` header lines, an empty line, then raw body.
+pub struct WorkerReq {
+    pub method: str
+    pub url: str
+    pub host: str
+    pub path: str
+    pub query: str
+    pub canonical_host: str
+    pub any_host: bool
+    pub headers: Vec<Header>
+    pub body: str
+}
+
+priv fn wrk_take_line(s: str, start: u64) -> (str, u64) {
+    let i: u64 = start
+    while i < s.len() && s.byte(i) != '\n' { i += 1u64 }
+    let line = s[start..i].clone()
+    let next = if i < s.len() { i + 1u64 } else { i }
+    (line, next)
+}
+
+pub fn WorkerReq.parse(raw: str) -> WorkerReq {
+    let (method, p0) = wrk_take_line(raw, 0u64)
+    let (url, p1) = wrk_take_line(raw, p0)
+    let (host, p2) = wrk_take_line(raw, p1)
+    let (path, p3) = wrk_take_line(raw, p2)
+    let (query, p4) = wrk_take_line(raw, p3)
+    let (canonical_host, p5) = wrk_take_line(raw, p4)
+    let (any_flag, p6) = wrk_take_line(raw, p5)
+
+    let headers: Vec<Header> = []
+    let pos: u64 = p6
+    while pos < raw.len() {
+        let (line, next) = wrk_take_line(raw, pos)
+        pos = next
+        if line.is_empty() { break }
+        let colon: u64 = line.len()
+        for i in 0..line.len() {
+            if line.byte(i) == ':' {
+                colon = i
+                break
+            }
+        }
+        if colon < line.len() {
+            let nm = line[0u64..colon].clone()
+            let val = line[(colon + 1u64)..line.len()].clone()
+            headers.push(Header { name: nm.trim(), value: val.trim() })
+        }
+    }
+    let body = if pos < raw.len() { raw[pos..raw.len()].clone() } else { "" }
+    WorkerReq {
+        method,
+        url,
+        host,
+        path,
+        query,
+        canonical_host,
+        any_host: any_flag == "1",
+        headers: move headers,
+        body,
+    }
+}
+
+pub fn WorkerReq.header(r: WorkerReq, name: str) -> Option<str> {
+    for i in 0..r.headers.len() {
+        if eq_ci(r.headers[i].name, name) {
+            return .Some(r.headers[i].value.clone())
+        }
+    }
+    .None
+}
+
+/// Action returned by a worker handler. Wire format (shared with `js/blood-worker.js`):
+///   head line: `REPLY <status>` | `REDIRECT <status> <location>` |
+///              `PROXY <method> <url>` | `ASSET <imm> <noindex>` |
+///              `FETCH <req_id> <ttl> <method> <url>`
+///   then `H:<name>:<value>` request/action headers, `R:<name>:<value>` response headers,
+///   a blank line, and (for `Reply`) the raw body.
+/// A `Fetch` resumed with `status == 0` means the JS fetch threw (body holds the message).
+pub enum WorkerAction {
+    Reply { status: u16, headers: Vec<Header>, body: str }
+    Redirect { status: u16, location: str }
+    Proxy { url: str, method: str, headers: Vec<Header>, resp_headers: Vec<Header> }
+    Asset { headers: Vec<Header>, cache_immutable_if_v: bool, noindex: bool }
+    Fetch { req_id: u32, url: str, method: str, headers: Vec<Header>, cache_ttl_s: u32 }
+}
+
+pub fn WorkerAction.redirect(status: u16, loc: str) -> WorkerAction {
+    WorkerAction.Redirect { status: status, location: loc.clone() }
+}
+
+pub fn WorkerAction.text(status: u16, body: str) -> WorkerAction {
+    let hs: Vec<Header> = []
+    hs.push(Header { name: "content-type", value: "text/plain; charset=utf-8" })
+    WorkerAction.Reply { status: status, headers: move hs, body: body.clone() }
+}
+
+pub fn WorkerAction.json(status: u16, body: str) -> WorkerAction {
+    let hs: Vec<Header> = []
+    hs.push(Header { name: "content-type", value: "application/json; charset=utf-8" })
+    WorkerAction.Reply { status: status, headers: move hs, body: body.clone() }
+}
+
+pub fn WorkerAction.asset_with(move headers: Vec<Header>, noindex: bool) -> WorkerAction {
+    WorkerAction.Asset { headers: move headers, cache_immutable_if_v: true, noindex: noindex }
+}
+
+priv fn wrk_push_hdr(mut out: std.bytes.Bytes, tag: str, h: Header) {
+    out.push_str(tag)
+    out.push_str(h.name)
+    out.push_byte(':')
+    out.push_str(h.value)
+    out.push_byte('\n')
+}
+
+priv fn wrk_push_hdrs(mut out: std.bytes.Bytes, tag: str, headers: [Header]) {
+    for i in 0..headers.len() {
+        wrk_push_hdr(mut out, tag, headers[i])
+    }
+}
+
+pub fn WorkerAction.encode(a: WorkerAction) -> str {
+    let out = std.bytes.Bytes.new()
+    match a {
+        .Reply { status, headers, body } => {
+            out.push_str("REPLY ")
+            out.push_u64(status.to_u64())
+            out.push_byte('\n')
+            wrk_push_hdrs(mut out, "H:", headers)
+            out.push_byte('\n')
+            out.push_str(body)
+        }
+        .Redirect { status, location } => {
+            out.push_str("REDIRECT ")
+            out.push_u64(status.to_u64())
+            out.push_byte(' ')
+            out.push_str(location)
+            out.push_byte('\n')
+            out.push_byte('\n')
+        }
+        .Proxy { url, method, headers, resp_headers } => {
+            out.push_str("PROXY ")
+            out.push_str(method)
+            out.push_byte(' ')
+            out.push_str(url)
+            out.push_byte('\n')
+            wrk_push_hdrs(mut out, "H:", headers)
+            wrk_push_hdrs(mut out, "R:", resp_headers)
+            out.push_byte('\n')
+        }
+        .Asset { headers, cache_immutable_if_v, noindex } => {
+            out.push_str("ASSET ")
+            out.push_str(if cache_immutable_if_v { "1" } else { "0" })
+            out.push_byte(' ')
+            out.push_str(if noindex { "1" } else { "0" })
+            out.push_byte('\n')
+            wrk_push_hdrs(mut out, "H:", headers)
+            out.push_byte('\n')
+        }
+        .Fetch { req_id, url, method, headers, cache_ttl_s } => {
+            out.push_str("FETCH ")
+            out.push_u64(req_id.to_u64())
+            out.push_byte(' ')
+            out.push_u64(cache_ttl_s.to_u64())
+            out.push_byte(' ')
+            out.push_str(method)
+            out.push_byte(' ')
+            out.push_str(url)
+            out.push_byte('\n')
+            wrk_push_hdrs(mut out, "H:", headers)
+            out.push_byte('\n')
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Encodes `a` into `out`; returns total length needed. Writes only when `out` fits.
+pub fn WorkerAction.write_into(a: WorkerAction, mut out: [u8]) -> u32 {
+    let enc = WorkerAction.encode(a)
+    let n = enc.len()
+    if out.len() < n { return n.to_u32() }
+    for i in 0..n {
+        out[i] = enc.byte(i)
+    }
+    n.to_u32()
+}

@@ -1,0 +1,402 @@
+/// `BWGL` v1 — compact binary WebGL2 command buffer consumed by `js/blood-gpu.js`.
+///
+/// Frame layout (little-endian):
+///   0..4   magic   "BWGL" (0x42, 0x57, 0x47, 0x4c)
+///   4..6   version u16 (1)
+///   6..8   flags   u16 (0)
+///   8..12  ops_len u32
+///   12..16 data_len u32
+///   16..   ops bytes (1-byte opcode + unsigned LEB128 operands, raw f32/i32 LE)
+///   ...    data arena (GLSL source, uniform names, raw vertex/texture bytes)
+namespace web
+
+pub const GPU_MAGIC: u32 = 0x4c475742u32
+pub const GPU_VERSION: u16 = 1u16
+
+pub const GPU_BLEND_NONE: u8 = 0u8
+pub const GPU_BLEND_ALPHA: u8 = 1u8
+pub const GPU_BLEND_ADD: u8 = 2u8
+pub const GPU_BLEND_PREMUL: u8 = 3u8
+
+pub const GPU_TRIANGLES: u8 = 0u8
+pub const GPU_TRIANGLE_STRIP: u8 = 1u8
+pub const GPU_POINTS: u8 = 2u8
+pub const GPU_LINES: u8 = 3u8
+
+pub const GPU_OP_RESIZE: u8 = 1u8
+pub const GPU_OP_CREATE_PROGRAM: u8 = 2u8
+pub const GPU_OP_CREATE_FRAG_PROGRAM: u8 = 3u8
+pub const GPU_OP_USE_PROGRAM: u8 = 4u8
+pub const GPU_OP_CREATE_BUFFER: u8 = 5u8
+pub const GPU_OP_UPDATE_BUFFER: u8 = 6u8
+pub const GPU_OP_CREATE_TEXTURE_RGBA: u8 = 7u8
+pub const GPU_OP_UPDATE_TEXTURE_RGBA: u8 = 8u8
+pub const GPU_OP_CREATE_FBO: u8 = 9u8
+pub const GPU_OP_BIND_FBO: u8 = 10u8
+pub const GPU_OP_VIEWPORT: u8 = 11u8
+pub const GPU_OP_CLEAR: u8 = 12u8
+pub const GPU_OP_SET_BLEND: u8 = 13u8
+pub const GPU_OP_UNIFORM_1F: u8 = 14u8
+pub const GPU_OP_UNIFORM_2F: u8 = 15u8
+pub const GPU_OP_UNIFORM_3F: u8 = 16u8
+pub const GPU_OP_UNIFORM_4F: u8 = 17u8
+pub const GPU_OP_UNIFORM_1I: u8 = 18u8
+pub const GPU_OP_UNIFORM_MAT4: u8 = 19u8
+pub const GPU_OP_BIND_TEXTURE: u8 = 20u8
+pub const GPU_OP_BIND_ATTRIB: u8 = 21u8
+pub const GPU_OP_DRAW_ARRAYS: u8 = 22u8
+pub const GPU_OP_DRAW_FULLSCREEN: u8 = 23u8
+pub const GPU_OP_DELETE_PROGRAM: u8 = 24u8
+pub const GPU_OP_DELETE_BUFFER: u8 = 25u8
+pub const GPU_OP_DELETE_TEXTURE: u8 = 26u8
+pub const GPU_OP_UNIFORM_1FV: u8 = 27u8
+pub const GPU_OP_UNIFORM_4FV: u8 = 28u8
+pub const GPU_OP_BIND_ATTRIB_INSTANCED: u8 = 29u8
+pub const GPU_OP_DRAW_ARRAYS_INSTANCED: u8 = 30u8
+pub const GPU_OP_CREATE_TEXTURE_3D_R8: u8 = 31u8
+pub const GPU_OP_BIND_TEXTURE_3D: u8 = 32u8
+
+/// Reusable batch encoder for `BWGL` v1 frames.
+pub struct GpuBuf {
+    priv ops: std.bytes.Bytes
+    priv data: std.bytes.Bytes
+    pub count: u32
+}
+
+pub fn GpuBuf.new() -> GpuBuf {
+    GpuBuf {
+        ops: std.bytes.Bytes.new(),
+        data: std.bytes.Bytes.new(),
+        count: 0u32,
+    }
+}
+
+pub fn GpuBuf.clear(mut b: GpuBuf) {
+    b.ops.clear()
+    b.data.clear()
+    b.count = 0u32
+}
+
+pub fn GpuBuf.is_empty(b: GpuBuf) -> bool { b.count == 0u32 }
+
+pub fn GpuBuf.encoded_len(b: GpuBuf) -> u64 {
+    16u64 + b.ops.len() + b.data.len()
+}
+
+/// Returns an owned `Vec<u8>` containing the framed `BWGL` v1 batch.
+pub fn GpuBuf.to_vec(b: GpuBuf) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(b.encoded_len())
+    out.push_byte(0x42u8)
+    out.push_byte(0x57u8)
+    out.push_byte(0x47u8)
+    out.push_byte(0x4cu8)
+    out.push_u16_le(GPU_VERSION)
+    out.push_u16_le(0u16)
+    out.push_u32_le(b.ops.len().to_u32())
+    out.push_u32_le(b.data.len().to_u32())
+    out.push_bytes(b.ops.view_of())
+    out.push_bytes(b.data.view_of())
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn GpuBuf.push_var(mut b: GpuBuf, val: u32) {
+    let v: u32 = val
+    while v >= 128u32 {
+        b.ops.push_byte(((v & 127u32) | 128u32).to_u8())
+        v = v >> 7u32
+    }
+    b.ops.push_byte(v.to_u8())
+}
+
+priv fn GpuBuf.push_f32(mut b: GpuBuf, x: f32) {
+    b.ops.push_u32_le(std.f32.to_bits(x))
+}
+
+priv fn GpuBuf.push_i32(mut b: GpuBuf, v: i32) {
+    let u: u32 = if v < 0i32 { (4294967296i64 + v.to_i64()).to_u32() } else { v.to_u32() }
+    b.ops.push_u32_le(u)
+}
+
+priv fn GpuBuf.push_str_ref(mut b: GpuBuf, s: str) {
+    let off = b.data.len().to_u32()
+    let len = s.len().to_u32()
+    b.data.push_str(s)
+    b.push_var(off)
+    b.push_var(len)
+}
+
+priv fn GpuBuf.push_bytes_ref(mut b: GpuBuf, bytes: [u8]) {
+    let off = b.data.len().to_u32()
+    let len = bytes.len().to_u32()
+    b.data.push_bytes(bytes)
+    b.push_var(off)
+    b.push_var(len)
+}
+
+/// Updates the canvas backing-store size when `css_w*dpr`/`css_h*dpr` changed, then sets the GL viewport.
+pub fn GpuBuf.resize(mut b: GpuBuf, css_w: f32, css_h: f32, dpr: f32) {
+    b.ops.push_byte(GPU_OP_RESIZE)
+    b.push_f32(css_w)
+    b.push_f32(css_h)
+    b.push_f32(dpr)
+    b.count += 1u32
+}
+
+pub fn GpuBuf.create_program(mut b: GpuBuf, id: u32, vert_glsl: str, frag_glsl: str) {
+    b.ops.push_byte(GPU_OP_CREATE_PROGRAM)
+    b.push_var(id)
+    b.push_str_ref(vert_glsl)
+    b.push_str_ref(frag_glsl)
+    b.count += 1u32
+}
+
+/// Creates a program from `frag_glsl` and the built-in fullscreen-triangle vertex shader
+/// exposing `out vec2 v_uv;` in `[0,1]`.
+pub fn GpuBuf.create_frag_program(mut b: GpuBuf, id: u32, frag_glsl: str) {
+    b.ops.push_byte(GPU_OP_CREATE_FRAG_PROGRAM)
+    b.push_var(id)
+    b.push_str_ref(frag_glsl)
+    b.count += 1u32
+}
+
+pub fn GpuBuf.use_program(mut b: GpuBuf, id: u32) {
+    b.ops.push_byte(GPU_OP_USE_PROGRAM)
+    b.push_var(id)
+    b.count += 1u32
+}
+
+pub fn GpuBuf.create_buffer(mut b: GpuBuf, id: u32, bytes: [u8], dynamic: bool) {
+    b.ops.push_byte(GPU_OP_CREATE_BUFFER)
+    b.push_var(id)
+    b.push_bytes_ref(bytes)
+    b.ops.push_byte(if dynamic { 1u8 } else { 0u8 })
+    b.count += 1u32
+}
+
+pub fn GpuBuf.update_buffer(mut b: GpuBuf, id: u32, offset: u32, bytes: [u8]) {
+    b.ops.push_byte(GPU_OP_UPDATE_BUFFER)
+    b.push_var(id)
+    b.push_var(offset)
+    b.push_bytes_ref(bytes)
+    b.count += 1u32
+}
+
+pub fn GpuBuf.create_texture_rgba(mut b: GpuBuf, id: u32, w: u32, h: u32, rgba: [u8], linear: bool, repeat: bool) {
+    b.ops.push_byte(GPU_OP_CREATE_TEXTURE_RGBA)
+    b.push_var(id)
+    b.push_var(w)
+    b.push_var(h)
+    b.push_bytes_ref(rgba)
+    b.ops.push_byte(if linear { 1u8 } else { 0u8 })
+    b.ops.push_byte(if repeat { 1u8 } else { 0u8 })
+    b.count += 1u32
+}
+
+pub fn GpuBuf.create_texture_3d_r8(
+    mut b: GpuBuf, id: u32, w: u32, h: u32, d: u32, bytes: [u8], linear: bool
+) {
+    b.ops.push_byte(GPU_OP_CREATE_TEXTURE_3D_R8)
+    b.push_var(id)
+    b.push_var(w)
+    b.push_var(h)
+    b.push_var(d)
+    b.push_bytes_ref(bytes)
+    b.ops.push_byte(if linear { 1u8 } else { 0u8 })
+    b.count += 1u32
+}
+
+pub fn GpuBuf.update_texture_rgba(mut b: GpuBuf, id: u32, w: u32, h: u32, rgba: [u8]) {
+    b.ops.push_byte(GPU_OP_UPDATE_TEXTURE_RGBA)
+    b.push_var(id)
+    b.push_var(w)
+    b.push_var(h)
+    b.push_bytes_ref(rgba)
+    b.count += 1u32
+}
+
+pub fn GpuBuf.create_fbo(mut b: GpuBuf, id: u32, tex_id: u32) {
+    b.ops.push_byte(GPU_OP_CREATE_FBO)
+    b.push_var(id)
+    b.push_var(tex_id)
+    b.count += 1u32
+}
+
+pub fn GpuBuf.bind_fbo(mut b: GpuBuf, id: u32) {
+    b.ops.push_byte(GPU_OP_BIND_FBO)
+    b.push_var(id)
+    b.count += 1u32
+}
+
+pub fn GpuBuf.viewport(mut b: GpuBuf, x: u32, y: u32, w: u32, h: u32) {
+    b.ops.push_byte(GPU_OP_VIEWPORT)
+    b.push_var(x)
+    b.push_var(y)
+    b.push_var(w)
+    b.push_var(h)
+    b.count += 1u32
+}
+
+pub fn GpuBuf.clear_color(mut b: GpuBuf, r: f32, g: f32, blue: f32, a: f32) {
+    b.ops.push_byte(GPU_OP_CLEAR)
+    b.push_f32(r)
+    b.push_f32(g)
+    b.push_f32(blue)
+    b.push_f32(a)
+    b.count += 1u32
+}
+
+pub fn GpuBuf.set_blend(mut b: GpuBuf, mode: u8) {
+    b.ops.push_byte(GPU_OP_SET_BLEND)
+    b.ops.push_byte(mode)
+    b.count += 1u32
+}
+
+pub fn GpuBuf.uniform_1f(mut b: GpuBuf, name: str, x: f32) {
+    b.ops.push_byte(GPU_OP_UNIFORM_1F)
+    b.push_str_ref(name)
+    b.push_f32(x)
+    b.count += 1u32
+}
+
+pub fn GpuBuf.uniform_2f(mut b: GpuBuf, name: str, x: f32, y: f32) {
+    b.ops.push_byte(GPU_OP_UNIFORM_2F)
+    b.push_str_ref(name)
+    b.push_f32(x)
+    b.push_f32(y)
+    b.count += 1u32
+}
+
+pub fn GpuBuf.uniform_3f(mut b: GpuBuf, name: str, x: f32, y: f32, z: f32) {
+    b.ops.push_byte(GPU_OP_UNIFORM_3F)
+    b.push_str_ref(name)
+    b.push_f32(x)
+    b.push_f32(y)
+    b.push_f32(z)
+    b.count += 1u32
+}
+
+pub fn GpuBuf.uniform_4f(mut b: GpuBuf, name: str, x: f32, y: f32, z: f32, w: f32) {
+    b.ops.push_byte(GPU_OP_UNIFORM_4F)
+    b.push_str_ref(name)
+    b.push_f32(x)
+    b.push_f32(y)
+    b.push_f32(z)
+    b.push_f32(w)
+    b.count += 1u32
+}
+
+pub fn GpuBuf.uniform_1i(mut b: GpuBuf, name: str, v: i32) {
+    b.ops.push_byte(GPU_OP_UNIFORM_1I)
+    b.push_str_ref(name)
+    b.push_i32(v)
+    b.count += 1u32
+}
+
+/// Uploads a 4x4 float matrix in column-major order (16 floats).
+pub fn GpuBuf.uniform_mat4(mut b: GpuBuf, name: str, m: [f32]) {
+    b.ops.push_byte(GPU_OP_UNIFORM_MAT4)
+    b.push_str_ref(name)
+    let i: u64 = 0u64
+    while i < 16u64 {
+        let v: f32 = if i < m.len() { m[i] } else { 0.0f32 }
+        b.push_f32(v)
+        i += 1u64
+    }
+    b.count += 1u32
+}
+
+pub fn GpuBuf.bind_texture(mut b: GpuBuf, unit: u32, tex_id: u32, uniform_name: str) {
+    b.ops.push_byte(GPU_OP_BIND_TEXTURE)
+    b.push_var(unit)
+    b.push_var(tex_id)
+    b.push_str_ref(uniform_name)
+    b.count += 1u32
+}
+
+pub fn GpuBuf.bind_texture_3d(mut b: GpuBuf, unit: u32, tex_id: u32, uniform_name: str) {
+    b.ops.push_byte(GPU_OP_BIND_TEXTURE_3D)
+    b.push_var(unit)
+    b.push_var(tex_id)
+    b.push_str_ref(uniform_name)
+    b.count += 1u32
+}
+
+pub fn GpuBuf.bind_attrib(mut b: GpuBuf, buf_id: u32, loc: u32, size: u32, stride_bytes: u32, offset_bytes: u32) {
+    b.ops.push_byte(GPU_OP_BIND_ATTRIB)
+    b.push_var(buf_id)
+    b.push_var(loc)
+    b.push_var(size)
+    b.push_var(stride_bytes)
+    b.push_var(offset_bytes)
+    b.count += 1u32
+}
+
+pub fn GpuBuf.bind_attrib_instanced(
+    mut b: GpuBuf, buf_id: u32, loc: u32, size: u32, stride_bytes: u32, offset_bytes: u32, divisor: u32
+) {
+    b.ops.push_byte(GPU_OP_BIND_ATTRIB_INSTANCED)
+    b.push_var(buf_id)
+    b.push_var(loc)
+    b.push_var(size)
+    b.push_var(stride_bytes)
+    b.push_var(offset_bytes)
+    b.push_var(divisor)
+    b.count += 1u32
+}
+
+pub fn GpuBuf.draw_arrays(mut b: GpuBuf, mode: u8, first: u32, count: u32) {
+    b.ops.push_byte(GPU_OP_DRAW_ARRAYS)
+    b.ops.push_byte(mode)
+    b.push_var(first)
+    b.push_var(count)
+    b.count += 1u32
+}
+
+pub fn GpuBuf.draw_arrays_instanced(mut b: GpuBuf, mode: u8, first: u32, count: u32, instances: u32) {
+    b.ops.push_byte(GPU_OP_DRAW_ARRAYS_INSTANCED)
+    b.ops.push_byte(mode)
+    b.push_var(first)
+    b.push_var(count)
+    b.push_var(instances)
+    b.count += 1u32
+}
+
+/// Draws a 3-vertex fullscreen triangle with `gl_VertexID` (no vertex buffer needed).
+pub fn GpuBuf.draw_fullscreen(mut b: GpuBuf) {
+    b.ops.push_byte(GPU_OP_DRAW_FULLSCREEN)
+    b.count += 1u32
+}
+
+pub fn GpuBuf.delete_program(mut b: GpuBuf, id: u32) {
+    b.ops.push_byte(GPU_OP_DELETE_PROGRAM)
+    b.push_var(id)
+    b.count += 1u32
+}
+
+pub fn GpuBuf.delete_buffer(mut b: GpuBuf, id: u32) {
+    b.ops.push_byte(GPU_OP_DELETE_BUFFER)
+    b.push_var(id)
+    b.count += 1u32
+}
+
+pub fn GpuBuf.delete_texture(mut b: GpuBuf, id: u32) {
+    b.ops.push_byte(GPU_OP_DELETE_TEXTURE)
+    b.push_var(id)
+    b.count += 1u32
+}
+
+pub fn GpuBuf.uniform_1fv(mut b: GpuBuf, name: str, vals: [f32]) {
+    b.ops.push_byte(GPU_OP_UNIFORM_1FV)
+    b.push_str_ref(name)
+    b.push_var(vals.len().to_u32())
+    for i in 0..vals.len() { b.push_f32(vals[i]) }
+    b.count += 1u32
+}
+
+pub fn GpuBuf.uniform_4fv(mut b: GpuBuf, name: str, vals: [f32]) {
+    b.ops.push_byte(GPU_OP_UNIFORM_4FV)
+    b.push_str_ref(name)
+    b.push_var(vals.len().to_u32())
+    for i in 0..vals.len() { b.push_f32(vals[i]) }
+    b.count += 1u32
+}

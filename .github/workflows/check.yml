@@ -4,7 +4,7 @@ on:
   push:
     branches: [master]
   pull_request:
-    branches: [master]
+    branches: [master, 'exploration/**']
 
 permissions:
   contents: read
@@ -15,6 +15,22 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
+
+      - uses: ./.github/actions/setup-blood
+
+      - name: Check Blood packages
+        env:
+          BLOOD_RT_SCRUB: '1'
+        run: |
+          set -euo pipefail
+          export BLOOD_CC="${BLOOD_CC:-$(command -v clang)}"
+          blood="$HOME/.blood/bin/blood"
+          db="$RUNNER_TEMP/blood-test-db"
+          rm -rf "$db"
+          "$blood" --db "$db" load .
+          "$blood" --db "$db" check --all-errors
+          "$blood" --db "$db" lint
+          "$blood" --db "$db" test --engine native
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -44,3 +60,6 @@ jobs:
 
       - name: Build
         run: bun run build
+
+      - name: Verify dist
+        run: bun run verify:dist

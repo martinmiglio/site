@@ -5,7 +5,7 @@ cv.yaml
 output/
 rendercv_output/
 
-# vite-plugin cache key
+# build-time PDF cache key (scripts/build.ts)
 .pdf-cache-key
 
 # uv virtualenv

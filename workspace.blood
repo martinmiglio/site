@@ -1,0 +1,12 @@
+Workspace {
+    members: [
+        "blood-web/pkg/web",
+        "blood-web/pkg/web_build",
+        "site",
+    ]
+    default: [
+        "blood-web/pkg/web",
+        "blood-web/pkg/web_build",
+        "site",
+    ]
+}
