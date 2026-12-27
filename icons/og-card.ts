@@ -10,10 +10,10 @@
 export const CARD_WIDTH = 1200
 export const CARD_HEIGHT = 630
 
-export const CANVAS = '#E8E8E8'
-export const INK = '#32352C'
-export const GREEN = '#00A824'
-export const MUTED = '#31651F'
+export const CANVAS = '#0A0A0A'
+export const INK = '#F2F2F2'
+export const ACCENT = '#F4475F'
+export const MUTED = '#A2A2A2'
 
 /**
  * Capsule tones mirrored from CapsulesBackground (index.css). Offsets are
@@ -21,26 +21,26 @@ export const MUTED = '#31651F'
  */
 export const TONE_STOPS = {
   light: [
-    [0, '#f4f6f2'],
-    [50, '#eceee8'],
-    [100, '#e1e3dd']
+    [0, '#343230'],
+    [50, '#1c1c1c'],
+    [100, '#131211']
   ],
   mid: [
-    [0, '#f4f6f2'],
-    [50, '#d5e6c5'],
-    [100, '#eceee8']
+    [0, '#262626'],
+    [50, '#343230'],
+    [100, '#131211']
   ],
   deep: [
-    [0, '#bdd4a8'],
-    [45, '#37cf34'],
-    [80, '#89d471'],
-    [100, '#f4f6f2']
+    [0, '#343230'],
+    [45, '#dc1f3a'],
+    [80, '#f4475f'],
+    [100, '#131211']
   ],
   accent: [
-    [0, '#f4f6f2'],
-    [45, '#b2e299'],
-    [70, '#37cf34'],
-    [100, '#eceee8']
+    [0, '#131211'],
+    [45, '#ff4258'],
+    [70, '#dc1f3a'],
+    [100, '#1c1c1c']
   ]
 } as const
 

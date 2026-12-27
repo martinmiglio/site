@@ -24,13 +24,13 @@ priv const DESC_CV: str = "Martin Miglio's work experience, education, projects,
 
 priv const OG_IMAGE_PATH: str = "/opengraph.png?v2"
 priv const OG_VIDEO_PATH: str = "/og-video.mp4?v1"
-priv const OG_IMAGE_ALT: str = "Martin Miglio, Product Engineer, beside seven green capsule columns"
+priv const OG_IMAGE_ALT: str = "Martin Miglio, Product Engineer, beside seven red capsule columns"
 
 priv const KEYWORDS: str = "Martin Miglio, Site, Software Engineer, Web Developer"
 priv const CREATOR: str = "Martin Miglio"
 
 priv const VIDEO_OBJECT_NAME: str = "Martin Miglio — Product Engineer"
-priv const VIDEO_OBJECT_DESCRIPTION: str = "Animated introduction card: Martin Miglio, Product Engineer, beside seven green capsule columns."
+priv const VIDEO_OBJECT_DESCRIPTION: str = "Animated introduction card: Martin Miglio, Product Engineer, beside seven red capsule columns."
 priv const VIDEO_OBJECT_UPLOAD_DATE: str = "2026-12-08T00:00:00Z"
 priv const VIDEO_OBJECT_DURATION: str = "PT3S"
 priv const VIDEO_OBJECT_WIDTH: u64 = 1200
